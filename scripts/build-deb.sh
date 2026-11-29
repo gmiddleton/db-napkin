@@ -4,9 +4,9 @@
 #   ./scripts/build-deb.sh            builds dist/db-napkin_<version>_<arch>.deb
 #   ./scripts/build-deb.sh --install  builds it, then installs it with apt
 #
-# Needs Rust 1.89 or newer and a C linker:
-#   Ubuntu 26.04 and later:  sudo apt install cargo build-essential
-#   Debian, older Ubuntu:    sudo apt install rustup build-essential && rustup default stable
+# Needs a recent Rust (see rust-version in Cargo.toml) and a C linker. The
+# distributions' own Rust packages are too old, so use rustup (also in apt):
+#   sudo apt install rustup build-essential && rustup default stable
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -14,12 +14,12 @@ cd "$(dirname "$0")/.."
 fail() { echo "build-deb: $*" >&2; exit 1; }
 
 min_rust=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-install_hint="Install it with: sudo apt install cargo build-essential (Ubuntu 26.04 or later), or: sudo apt install rustup build-essential && rustup default stable"
+install_hint="Install it with: sudo apt install rustup build-essential && rustup default stable"
 
 command -v cargo >/dev/null || fail "Rust is not installed. $install_hint"
 rust=$(rustc --version 2>/dev/null | awk '{print $2}')
 if [ "$(printf '%s\n%s\n' "$min_rust" "$rust" | sort -V | head -n 1)" != "$min_rust" ]; then
-  fail "Rust $rust is too old; DB Napkin needs $min_rust or newer. With rustup: rustup update stable. Otherwise: sudo apt install rustup && rustup default stable"
+  fail "Rust $rust is too old; DB Napkin needs $min_rust or newer. With rustup: rustup update stable. If Rust came from apt (the cargo package): sudo apt install rustup && rustup default stable"
 fi
 command -v cc >/dev/null || fail "No C linker found. Run: sudo apt install build-essential"
 command -v dpkg-deb >/dev/null || fail "dpkg-deb is missing; this script needs Debian or Ubuntu."

@@ -181,7 +181,9 @@ impl Sheet {
     /// Turns `r` into a table, replacing any table it overlaps.
     pub fn make_table(&mut self, r: Rect) {
         self.tables.retain(|t| !t.rect.intersects(&r));
-        self.tables.push(Table { rect: r, color: self.next_color % TABLE_COLORS.len() });
+        // New tables start on blue (index 1) and cycle from there. The order
+        // of TABLE_COLORS stays fixed because saved napkins store the index.
+        self.tables.push(Table { rect: r, color: (self.next_color + 1) % TABLE_COLORS.len() });
         self.next_color += 1;
     }
 
@@ -376,7 +378,7 @@ mod tests {
         s.make_table(Rect { r1: 5, c1: 5, r2: 6, c2: 6 });
         s.make_table(Rect { r1: 1, c1: 1, r2: 3, c2: 3 });
         assert_eq!(s.tables.len(), 2);
-        assert_eq!(s.tables.iter().map(|t| t.color).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(s.tables.iter().map(|t| t.color).collect::<Vec<_>>(), vec![2, 3]);
         assert!(s.is_header((1, 2)));
         assert!(!s.is_header((2, 2)));
     }
