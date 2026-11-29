@@ -1,7 +1,7 @@
 {
   "name": "napkin",
   "productName": "Napkin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A bare-bones spreadsheet scratchpad for sketching database tables in meetings.",
   "main": "src/main.bundle.js",
   "author": {
@@ -54,7 +54,9 @@
       "executableName": "napkin"
     },
     "deb": {
-      "packageName": "napkin"
+      "packageName": "napkin",
+      "afterInstall": "build/deb/postinst",
+      "afterRemove": "build/deb/postrm"
     },
     "mac": {
       "target": [

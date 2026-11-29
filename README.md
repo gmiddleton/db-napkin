@@ -29,10 +29,16 @@ Download from the [latest release](https://github.com/gmiddleton/napkin/releases
 **Debian**
 
 ```bash
-sudo apt install ./napkin_1.0.0_amd64.deb
+sudo apt install ./napkin_1.0.1_amd64.deb
 ```
 
-Napkin then appears in your app launcher. You can also run `Napkin-1.0.0.AppImage` directly with no install: `chmod +x` it first.
+Napkin then appears in your app launcher.
+
+On Ubuntu 23.10 or later, and distributions based on it, the package adds an AppArmor profile so Napkin's sandbox can start. If Napkin still closes straight away, run it from a terminal (`napkin`) to see why. As a fallback, this makes it use the setuid sandbox helper instead:
+
+```bash
+sudo chmod 4755 /opt/Napkin/chrome-sandbox
+``` You can also run `Napkin-1.0.1.AppImage` directly with no install: `chmod +x` it first.
 
 **macOS**
 
@@ -50,7 +56,7 @@ On Debian, from a clone of this repo. It needs Node.js 18 or newer: on Debian 12
 ./scripts/build-deb.sh
 ```
 
-That builds `dist/napkin_1.0.0_amd64.deb` and prints the install command. To build and install in one go:
+That builds `dist/napkin_1.0.1_amd64.deb` and prints the install command. To build and install in one go:
 
 ```bash
 ./scripts/build-deb.sh --install

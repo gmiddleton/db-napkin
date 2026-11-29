@@ -1,0 +1,19 @@
+#!/bin/bash
+# Napkin .deb post-removal script (replaces electron-builder's default).
+
+# Delete the link to the binary
+if type update-alternatives >/dev/null 2>&1; then
+    update-alternatives --remove napkin /usr/bin/napkin
+else
+    rm -f /usr/bin/napkin
+fi
+
+# Remove the AppArmor profile the install script added.
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    if [ -f /etc/apparmor.d/napkin ]; then
+        if hash apparmor_parser 2>/dev/null; then
+            apparmor_parser --remove /etc/apparmor.d/napkin 2>/dev/null || true
+        fi
+        rm -f /etc/apparmor.d/napkin
+    fi
+fi

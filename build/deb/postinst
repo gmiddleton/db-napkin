@@ -1,0 +1,58 @@
+#!/bin/bash
+# Napkin .deb post-install script (replaces electron-builder's default).
+# Avoid dollar-brace syntax in this file: electron-builder treats it as a template.
+
+if type update-alternatives >/dev/null 2>&1; then
+    # Remove previous link if it doesn't use update-alternatives
+    if [ -L /usr/bin/napkin -a -e /usr/bin/napkin -a "$(readlink /usr/bin/napkin)" != /etc/alternatives/napkin ]; then
+        rm -f /usr/bin/napkin
+    fi
+    update-alternatives --install /usr/bin/napkin napkin /opt/Napkin/napkin 100 || ln -sf /opt/Napkin/napkin /usr/bin/napkin
+else
+    ln -sf /opt/Napkin/napkin /usr/bin/napkin
+fi
+
+# Electron's sandbox needs unprivileged user namespaces. Ubuntu 23.10 and later
+# (and distributions based on it) block them with AppArmor unless the app has a
+# profile that allows them, so give Napkin one, as Chrome and VS Code do.
+# If that isn't possible, fall back to the setuid sandbox helper.
+use_suid_sandbox=no
+
+restricted=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)
+if [ "$restricted" = "1" ]; then
+    if [ -f /etc/apparmor.d/abi/4.0 ] && hash apparmor_parser 2>/dev/null; then
+        cat > /etc/apparmor.d/napkin <<'PROFILE'
+# AppArmor profile for Napkin, installed by the napkin package.
+# Lets the app create the user namespaces its sandbox needs.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile napkin /opt/Napkin/napkin flags=(unconfined) {
+  userns,
+
+  include if exists <local/napkin>
+}
+PROFILE
+        apparmor_parser --replace --write-cache --skip-read-cache /etc/apparmor.d/napkin || use_suid_sandbox=yes
+    else
+        use_suid_sandbox=yes
+    fi
+elif ! { [ -L /proc/self/ns/user ] && unshare --user true 2>/dev/null; }; then
+    # No user namespaces at all on this kernel.
+    use_suid_sandbox=yes
+fi
+
+if [ "$use_suid_sandbox" = "yes" ]; then
+    chown root:root /opt/Napkin/chrome-sandbox || true
+    chmod 4755 /opt/Napkin/chrome-sandbox || true
+else
+    chmod 0755 /opt/Napkin/chrome-sandbox || true
+fi
+
+if hash update-mime-database 2>/dev/null; then
+    update-mime-database /usr/share/mime || true
+fi
+
+if hash update-desktop-database 2>/dev/null; then
+    update-desktop-database /usr/share/applications || true
+fi
