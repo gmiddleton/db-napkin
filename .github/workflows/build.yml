@@ -70,10 +70,10 @@ jobs:
             exit 0
           fi
           # Stable file names, so the README can link to the latest download.
-          mkdir assets
-          cp out/*.deb assets/db-napkin_amd64.deb
-          cp out/*.dmg assets/DB-Napkin.dmg
-          gh release create "$TAG" assets/* \
+          mkdir release-files
+          cp out/*.deb release-files/db-napkin_amd64.deb
+          cp out/*.dmg release-files/DB-Napkin.dmg
+          gh release create "$TAG" release-files/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "DB Napkin $TAG" \
