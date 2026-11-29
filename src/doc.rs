@@ -140,6 +140,9 @@ fn data_dir() -> Option<PathBuf> {
 pub struct Settings {
     #[serde(default = "yes")]
     pub autosave: bool,
+    /// Look for a newer release on startup.
+    #[serde(default = "yes")]
+    pub check_updates: bool,
 }
 
 fn yes() -> bool {
@@ -148,7 +151,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { autosave: true }
+        Settings { autosave: true, check_updates: true }
     }
 }
 

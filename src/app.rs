@@ -1,7 +1,7 @@
 //! The window: toolbar, grid and status bar.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
     self, Align, Align2, Button, Color32, CornerRadius, CursorIcon, Event,
@@ -13,6 +13,7 @@ use crate::editor::LineEdit;
 use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
 use crate::mermaid::to_mermaid;
+use crate::update::{self, Method, Release, State as UpdateState};
 use crate::sheet::{cell_name, col_name, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 
 // Sizes at 100% zoom, in points.
@@ -376,6 +377,11 @@ pub struct NapkinApp {
     pending: Option<Pending>,
     allow_close: bool,
     title: String,
+    /// The update bar, filled in by the background check and the installer.
+    update: Arc<Mutex<UpdateState>>,
+    update_method: Method,
+    /// Start the newly installed version once this one has closed.
+    relaunch: bool,
 }
 
 impl NapkinApp {
@@ -431,7 +437,24 @@ impl NapkinApp {
             pending: None,
             allow_close: false,
             title: String::new(),
+            update: Arc::new(Mutex::new(UpdateState::Idle)),
+            update_method: update::install_method(),
+            relaunch: false,
         };
+
+        // Look for a newer release in the background; the bar appears if
+        // there is one. DB_NAPKIN_UPDATE_URL points the check elsewhere (for
+        // testing); DB_NAPKIN_NO_UPDATE_CHECK or the setting turns it off.
+        if Settings::load().check_updates && std::env::var_os("DB_NAPKIN_NO_UPDATE_CHECK").is_none() {
+            let (state, ctx) = (app.update.clone(), ctx.clone());
+            let api = std::env::var("DB_NAPKIN_UPDATE_URL").unwrap_or_else(|_| update::RELEASES_API.to_string());
+            std::thread::spawn(move || {
+                if let Ok(Some(release)) = update::check(&api) {
+                    *state.lock().unwrap() = UpdateState::Available(release);
+                    ctx.request_repaint();
+                }
+            });
+        }
 
         // Reopen where you left off: a file named on the command line, else
         // the unsaved napkin from last time, else the last file.
@@ -932,7 +955,7 @@ impl NapkinApp {
 
     fn set_autosave(&mut self, ctx: &egui::Context, on: bool) {
         self.autosave = on;
-        Settings { autosave: on }.save();
+        Settings { autosave: on, ..Settings::load() }.save();
         if on {
             self.saved_revision = self.saved_revision.wrapping_sub(1);
             self.flush(ctx);
@@ -1030,7 +1053,10 @@ impl NapkinApp {
                 self.pending = None;
                 self.perform(ctx, action, true);
             }
-            Some(_) => self.pending = None,
+            Some(_) => {
+                self.pending = None;
+                self.relaunch = false;
+            }
             None => {}
         }
     }
@@ -1827,6 +1853,127 @@ impl NapkinApp {
         self.view = out.inner_rect.size();
     }
 
+    // ---------- Updates ----------
+
+    /// "Update now": download and install where possible, else open the release page.
+    fn start_update(&mut self, ctx: &egui::Context, release: Release) {
+        let Some(url) = release.asset.clone().filter(|_| self.update_method != Method::Browser) else {
+            update::open_url(&release.page);
+            *self.update.lock().unwrap() = UpdateState::Idle;
+            return;
+        };
+        let (state, ctx, method) = (self.update.clone(), ctx.clone(), self.update_method.clone());
+        *state.lock().unwrap() = UpdateState::Downloading { release: release.clone(), done: 0, total: None };
+        std::thread::spawn(move || {
+            let set = |s: UpdateState| {
+                *state.lock().unwrap() = s;
+                ctx.request_repaint();
+            };
+            let dir = std::env::temp_dir().join(format!("db-napkin-update-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let file = dir.join(url.rsplit('/').next().unwrap_or("db-napkin-update"));
+            let mut shown = 0;
+            let result = update::download(&url, &file, |done, total| {
+                if done - shown >= 256 * 1024 || Some(done) == total {
+                    shown = done;
+                    set(UpdateState::Downloading { release: release.clone(), done, total });
+                }
+            })
+            .and_then(|()| {
+                set(UpdateState::Installing(release.clone()));
+                match &method {
+                    Method::Deb => update::install_deb(&file),
+                    Method::MacApp(bundle) => update::install_mac(&file, bundle),
+                    Method::Browser => Ok(()),
+                }
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+            set(match result {
+                Ok(()) => UpdateState::Installed(release),
+                Err(message) => UpdateState::Failed { release, message },
+            });
+        });
+    }
+
+    /// The bar above the toolbar while an update is available or installing.
+    fn update_bar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        enum Act {
+            Update(Release),
+            Restart,
+            Page(String),
+            Dismiss,
+        }
+        let state = self.update.lock().unwrap().clone();
+        let mut act = None;
+        let primary = |text: &str| {
+            Button::new(RichText::new(text).color(pal.on_accent).family(bold_family())).fill(pal.accent)
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let text = |ui: &mut egui::Ui, t: String| ui.label(RichText::new(t).color(pal.fg));
+            match &state {
+                UpdateState::Idle => {}
+                UpdateState::Available(r) => {
+                    text(ui, format!("DB Napkin {} is available. You have {}.", r.version, update::CURRENT));
+                    if ui.add(primary("Update now")).clicked() {
+                        act = Some(Act::Update(r.clone()));
+                    }
+                    if ui.button("Later").clicked() {
+                        act = Some(Act::Dismiss);
+                    }
+                }
+                UpdateState::Downloading { release, done, total } => {
+                    ui.add(egui::Spinner::new());
+                    text(
+                        ui,
+                        match total {
+                            Some(t) if *t > 0 => format!("Downloading DB Napkin {}… {}%", release.version, done * 100 / t),
+                            _ => format!("Downloading DB Napkin {}… {:.1} MB", release.version, *done as f64 / 1e6),
+                        },
+                    );
+                }
+                UpdateState::Installing(r) => {
+                    ui.add(egui::Spinner::new());
+                    text(ui, format!("Installing DB Napkin {}… Your computer may ask for your password.", r.version));
+                }
+                UpdateState::Installed(r) => {
+                    text(ui, format!("DB Napkin {} is installed. Restart to start using it; your work is kept.", r.version));
+                    if ui.add(primary("Restart now")).clicked() {
+                        act = Some(Act::Restart);
+                    }
+                    if ui.button("Later").clicked() {
+                        act = Some(Act::Dismiss);
+                    }
+                }
+                UpdateState::Failed { release, message } => {
+                    text(ui, format!("Couldn't update to {}: {message}.", release.version));
+                    if ui.add(primary("Open download page")).clicked() {
+                        act = Some(Act::Page(release.page.clone()));
+                    }
+                    if ui.button("Dismiss").clicked() {
+                        act = Some(Act::Dismiss);
+                    }
+                }
+            }
+        });
+        if act.is_some() {
+            focus_grid(ui.ctx());
+        }
+        match act {
+            Some(Act::Update(r)) => self.start_update(ui.ctx(), r),
+            Some(Act::Restart) => {
+                self.relaunch = true;
+                self.request(ui.ctx(), Pending::Close);
+            }
+            Some(Act::Page(url)) => {
+                update::open_url(&url);
+                *self.update.lock().unwrap() = UpdateState::Idle;
+            }
+            Some(Act::Dismiss) => *self.update.lock().unwrap() = UpdateState::Idle,
+            None => {}
+        }
+    }
+
     // ---------- Panels ----------
 
     fn toolbar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
@@ -2113,6 +2260,13 @@ impl eframe::App for NapkinApp {
             self.title = title;
         }
 
+        if *self.update.lock().unwrap() != UpdateState::Idle {
+            egui::Panel::top("update")
+                .frame(Frame::new().fill(pal.head).inner_margin(Margin { left: 14, right: 14, top: 7, bottom: 7 }))
+                .show_separator_line(false)
+                .show(root, |ui| self.update_bar(ui, &pal));
+        }
+
         egui::Panel::top("toolbar")
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 10, bottom: 8 }))
             .show_separator_line(false)
@@ -2148,6 +2302,10 @@ impl eframe::App for NapkinApp {
         }
         if !self.allow_close {
             self.write_session();
+        }
+        // After an update: start the new version, which reopens this work.
+        if self.relaunch {
+            update::relaunch(&self.update_method, self.path.as_deref());
         }
     }
 }

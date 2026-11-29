@@ -7,6 +7,7 @@ mod editor;
 mod export;
 mod mermaid;
 mod sheet;
+mod update;
 
 use std::path::PathBuf;
 

@@ -79,6 +79,18 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   ```
 - Copy pastes into docs and chat as a table; paste accepts tab-separated text from spreadsheets.
 
+## Updates
+
+When DB Napkin starts, it asks GitHub whether there's a newer release. That's one small request to `api.github.com`; nothing about you or your napkins is sent. If there is a newer version, a bar appears above the toolbar with **Update now**:
+
+- **Debian / Ubuntu** (installed from the .deb): downloads the new package and installs it with apt. Your desktop asks for your password, as for any system update.
+- **macOS** (the app in Applications): downloads the new version and replaces the app.
+- **Anything else** (for example built from source): opens the release page.
+
+Then **Restart now** reopens what you were working on in the new version. If anything goes wrong, the bar says why and links to the download page.
+
+To turn the check off, set `"check_updates": false` in `settings.json` (in `~/.local/share/db-napkin/` on Linux, `~/Library/Application Support/db-napkin/` on a Mac).
+
 ## Keyboard
 
 | Key | Does |
@@ -138,5 +150,6 @@ Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 M
 - `src/doc.rs`: `.napkin` files, autosave session and settings
 - `src/export.rs`: Excel export
 - `src/mermaid.rs`: Copy as Mermaid diagram
+- `src/update.rs`: the update check and installer
 - `assets/`: IBM Plex fonts (SIL Open Font License) and the icon
 - `docs/`: README images and an example napkin
