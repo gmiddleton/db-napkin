@@ -28,6 +28,7 @@ Every build is also available from the [Actions tab](https://github.com/gmiddlet
 2. Select the cells and press **Make table** (`Ctrl`/`⌘` + `T`). With one cell selected, it uses the filled block around it. The first row becomes the coloured header; pick another colour from the swatches.
 3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
 4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
+5. To move a table, drag it by its outer border (the cursor turns into a hand). Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
 
 ![Connecting fact_sales.store_key to dim_store.store_key: a dashed preview line runs between the two column headers](docs/connecting.png)
 
@@ -57,6 +58,7 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
 | `Delete` / `Backspace` | Clears the selected cells |
 | `Ctrl`/`⌘` + `T` | Make table |
 | `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
+| `Alt`/`⌥` + arrows | Move the selected table one cell |
 | `Ctrl`/`⌘` + `Z`, `Shift`+`Z` or `Y` | Undo, redo |
 
 ## Build it yourself

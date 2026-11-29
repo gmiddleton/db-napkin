@@ -140,6 +140,8 @@ enum Drag {
     Cols,
     Rows,
     Resize { col: usize, start_x: f32, start_w: f32 },
+    /// Moving table `index`: grabbed at cell `start`, now `offset` rows and columns away.
+    Table { index: usize, start: Pos, offset: (isize, isize) },
 }
 
 /// What is under the pointer in the grid.
@@ -1077,6 +1079,17 @@ impl NapkinApp {
             }
             return true;
         }
+        if m.alt {
+            let (dr, dc) = match key {
+                Key::ArrowUp => (-1, 0),
+                Key::ArrowDown => (1, 0),
+                Key::ArrowLeft => (0, -1),
+                Key::ArrowRight => (0, 1),
+                _ => return false,
+            };
+            self.nudge_table(ctx, dr, dc);
+            return true;
+        }
         let page = ((self.view.y - self.head_h()) / self.row_h()).floor().max(1.0) as isize;
         match key {
             Key::ArrowUp => self.move_by(-1, 0, m.shift),
@@ -1199,6 +1212,45 @@ impl NapkinApp {
 
     // ---------- Grid ----------
 
+    /// The table whose outer border is under the pointer: the grip for moving it.
+    fn table_edge_at(&self, pos: Pos2, origin: Pos2, xs: &[f32]) -> Option<usize> {
+        let p = Pos2::new(pos.x - origin.x, pos.y - origin.y);
+        self.sheet.tables.iter().enumerate().rev().find_map(|(i, t)| {
+            let r = self.range_rect(xs, &t.rect);
+            (r.expand(3.0).contains(p) && !r.shrink(4.0).contains(p)).then_some(i)
+        })
+    }
+
+    /// Moves table `i` by (dr, dc), or says why it can't go there.
+    fn move_table(&mut self, ctx: &egui::Context, i: usize, dr: isize, dc: isize) {
+        if let Err(why) = self.sheet.table_destination(i, dr, dc) {
+            self.flash(ctx, why);
+            return;
+        }
+        self.checkpoint();
+        let _ = self.sheet.move_table(i, dr, dc);
+        let t = self.sheet.tables[i].rect;
+        self.select((t.r1, t.c1), (t.r2, t.c2));
+        self.ensure_visible((t.r2, t.c2));
+        self.ensure_visible((t.r1, t.c1));
+    }
+
+    /// Alt/Option + arrows: nudge the table under the cursor one cell.
+    fn nudge_table(&mut self, ctx: &egui::Context, dr: isize, dc: isize) {
+        let (act, head) = (self.act, self.head);
+        match self.sheet.table_index_at(act) {
+            Some(i) => {
+                self.move_table(ctx, i, dr, dc);
+                // Keep the cursor on the same cell of the table.
+                if self.act != act {
+                    let shift = |(r, c): Pos| ((r as isize + dr) as usize, (c as isize + dc) as usize);
+                    self.select(shift(act), shift(head));
+                }
+            }
+            None => self.flash(ctx, "Select a cell in a table to move it."),
+        }
+    }
+
     fn hit(&self, pos: Pos2, origin: Pos2, clip: egui::Rect, xs: &[f32]) -> Hit {
         let local = pos - clip.min;
         let content = pos - origin;
@@ -1252,12 +1304,19 @@ impl NapkinApp {
                 (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_down(), shift_click || i.modifiers.shift)
             });
 
+            let on_table_edge = |app: &Self, pos: Pos2| {
+                app.connect_from.is_none() && matches!(app.hit(pos, origin, clip, &xs), Hit::Cell(_)) && app.table_edge_at(pos, origin, &xs).is_some()
+            };
             if let Some(pos) = pointer.filter(|_| resp.hovered() && self.drag.is_none()) {
+                if on_table_edge(self, pos) {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grab);
+                } else {
                 match self.hit(pos, origin, clip, &xs) {
                     Hit::ColEdge(_) => ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal),
                     Hit::Cell(_) if self.connect_from.is_some() => ui.ctx().set_cursor_icon(CursorIcon::Crosshair),
                     Hit::Cell(_) => ui.ctx().set_cursor_icon(CursorIcon::Cell),
                     _ => {}
+                }
                 }
             }
 
@@ -1285,6 +1344,9 @@ impl NapkinApp {
                         if let Hit::Cell(clicked) = hit {
                             self.connect_to(ui.ctx(), from, clicked);
                         }
+                    } else if let (true, Hit::Cell(p)) = (on_table_edge(self, pos), &hit) {
+                        let index = self.table_edge_at(pos, origin, &xs).unwrap();
+                        self.drag = Some(Drag::Table { index, start: *p, offset: (0, 0) });
                     } else {
                     match hit {
                         Hit::Cell(p) => {
@@ -1357,6 +1419,11 @@ impl NapkinApp {
                                     Drag::Cells => self.head = (r, c),
                                     Drag::Cols => self.head = (ROWS - 1, c),
                                     Drag::Rows => self.head = (r, COLS - 1),
+                                    Drag::Table { index, start, .. } => {
+                                        let offset = (r as isize - start.0 as isize, c as isize - start.1 as isize);
+                                        self.drag = Some(Drag::Table { index: *index, start: *start, offset });
+                                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                                    }
                                     Drag::Resize { .. } => {}
                                 }
                             }
@@ -1364,6 +1431,11 @@ impl NapkinApp {
                     }
                 }
             } else {
+                if let Some(Drag::Table { index, offset: (dr, dc), .. }) = self.drag {
+                    if (dr, dc) != (0, 0) {
+                        self.move_table(ui.ctx(), index, dr, dc);
+                    }
+                }
                 self.drag = None;
             }
 
@@ -1513,6 +1585,27 @@ impl NapkinApp {
                         galley,
                         color,
                     );
+                }
+            }
+
+            // Where a table being dragged will land.
+            if let Some(Drag::Table { index, offset: (dr, dc), .. }) = self.drag {
+                let (dest, ok) = match self.sheet.table_destination(index, dr, dc) {
+                    Ok(dest) => (Some(dest), true),
+                    Err(_) => {
+                        // Show where it would go, clipped to the sheet, in red.
+                        let b = self.sheet.table_block(index);
+                        let clamp = |v: usize, d: isize, max: usize| (v as isize + d).clamp(0, max as isize - 1) as usize;
+                        let r = Rect { r1: clamp(b.r1, dr, ROWS), c1: clamp(b.c1, dc, COLS), r2: clamp(b.r2, dr, ROWS), c2: clamp(b.c2, dc, COLS) };
+                        (Some(r), false)
+                    }
+                };
+                if let Some(dest) = dest.filter(|_| (dr, dc) != (0, 0)) {
+                    let r = to_screen(self.range_rect(&xs, &dest)).shrink(1.0);
+                    let color = if ok { pal.accent } else { Color32::from_rgb(0xd9, 0x48, 0x3b) };
+                    painter.rect_filled(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 28));
+                    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+                    painter.add(Shape::dashed_line(&corners, Stroke::new(2.0_f32, color), 7.0, 4.0));
                 }
             }
 

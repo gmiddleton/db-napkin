@@ -206,6 +206,72 @@ impl Sheet {
         true
     }
 
+    /// The cells that move with table `i`: the table itself plus its name,
+    /// if one is written in the row above it.
+    pub fn table_block(&self, i: usize) -> Rect {
+        let t = self.tables[i].rect;
+        let named = t.r1 > 0 && (t.c1..=t.c2).any(|c| self.cells.contains_key(&(t.r1 - 1, c)));
+        Rect { r1: if named { t.r1 - 1 } else { t.r1 }, ..t }
+    }
+
+    /// Where table `i` would land if moved by (dr, dc), or why it can't go.
+    pub fn table_destination(&self, i: usize, dr: isize, dc: isize) -> Result<Rect, &'static str> {
+        let b = self.table_block(i);
+        let shift = |v: usize, d: isize, max: usize| {
+            let n = v as isize + d;
+            (n >= 0 && (n as usize) < max).then_some(n as usize)
+        };
+        let (Some(r1), Some(r2), Some(c1), Some(c2)) =
+            (shift(b.r1, dr, ROWS), shift(b.r2, dr, ROWS), shift(b.c1, dc, COLS), shift(b.c2, dc, COLS))
+        else {
+            return Err("The table would go off the edge of the sheet.");
+        };
+        let dest = Rect { r1, c1, r2, c2 };
+        let other_table = |j: usize, r: &Rect| j != i && (r.intersects(&dest) || self.table_block(j).intersects(&dest));
+        if self.tables.iter().enumerate().any(|(j, t)| other_table(j, &t.rect)) {
+            return Err("Another table is in the way there.");
+        }
+        let occupied = |p: &Pos| !b.contains(*p) && dest.contains(*p);
+        if self.cells.keys().any(occupied) || self.bold.iter().any(occupied) {
+            return Err("Something is in the way there.");
+        }
+        Ok(dest)
+    }
+
+    /// Moves table `i` by (dr, dc) rows and columns, with its name, text,
+    /// bold and the ends of its connections.
+    pub fn move_table(&mut self, i: usize, dr: isize, dc: isize) -> Result<(), &'static str> {
+        self.table_destination(i, dr, dc)?;
+        let block = self.table_block(i);
+        let to = |(r, c): Pos| ((r as isize + dr) as usize, (c as isize + dc) as usize);
+
+        let moved: Vec<(Pos, String)> =
+            self.cells.iter().filter(|(p, _)| block.contains(**p)).map(|(p, v)| (*p, v.clone())).collect();
+        for (p, _) in &moved {
+            self.cells.remove(p);
+        }
+        for (p, v) in moved {
+            self.cells.insert(to(p), v);
+        }
+        let bold: Vec<Pos> = self.bold.iter().copied().filter(|p| block.contains(*p)).collect();
+        for p in &bold {
+            self.bold.remove(p);
+        }
+        self.bold.extend(bold.into_iter().map(to));
+        for (a, b) in &mut self.links {
+            if block.contains(*a) {
+                *a = to(*a);
+            }
+            if block.contains(*b) {
+                *b = to(*b);
+            }
+        }
+        let t = &mut self.tables[i].rect;
+        (t.r1, t.c1) = to((t.r1, t.c1));
+        (t.r2, t.c2) = to((t.r2, t.c2));
+        Ok(())
+    }
+
     pub fn to_tsv(&self, r: &Rect) -> String {
         (r.r1..=r.r2)
             .map(|row| (r.c1..=r.c2).map(|c| self.get((row, c))).collect::<Vec<_>>().join("\t"))
@@ -323,6 +389,38 @@ mod tests {
         assert_eq!(s.column_header((9, 9)), None);
         assert_eq!(s.column_rect((3, 3)), Rect { r1: 2, c1: 3, r2: 5, c2: 3 });
         assert!(s.column_rect((9, 9)).is_single());
+    }
+
+    #[test]
+    fn moving_a_table_takes_its_name_text_bold_and_links() {
+        let mut s = sheet_with(&[((1, 1), "users"), ((2, 1), "id"), ((2, 2), "email"), ((3, 1), "1")]);
+        s.bold.insert((1, 1));
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        s.set((10, 5), "orders");
+        s.make_table(Rect { r1: 10, c1: 5, r2: 11, c2: 6 });
+        s.add_link((2, 1), (10, 5));
+        assert_eq!(s.table_block(0), Rect { r1: 1, c1: 1, r2: 3, c2: 2 });
+
+        s.move_table(0, 4, 1).unwrap();
+        assert_eq!(s.tables[0].rect, Rect { r1: 6, c1: 2, r2: 7, c2: 3 });
+        assert_eq!(s.get((5, 2)), "users");
+        assert_eq!(s.get((6, 2)), "id");
+        assert_eq!(s.get((7, 2)), "1");
+        assert_eq!(s.get((1, 1)), "");
+        assert!(s.is_bold((5, 2)) && !s.is_bold((1, 1)));
+        assert_eq!(s.links, vec![((6, 2), (10, 5))]);
+    }
+
+    #[test]
+    fn a_table_will_not_move_onto_other_things() {
+        let mut s = sheet_with(&[((2, 1), "id"), ((5, 1), "note")]);
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        s.make_table(Rect { r1: 2, c1: 6, r2: 3, c2: 7 });
+        assert!(s.move_table(0, 2, 0).is_err()); // onto "note"
+        assert!(s.move_table(0, 0, 4).is_err()); // onto the other table
+        assert!(s.move_table(0, -3, 0).is_err()); // off the top
+        assert!(s.move_table(0, 1, 0).is_ok()); // overlapping its old place is fine
+        assert_eq!(s.get((3, 1)), "id");
     }
 
     #[test]
