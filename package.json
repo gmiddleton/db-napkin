@@ -15,7 +15,7 @@
     "start": "npm run bundle && electron .",
     "dist:deb": "npm run bundle && electron-builder --linux deb --publish never",
     "dist:linux": "npm run bundle && electron-builder --linux deb AppImage",
-    "dist:mac": "npm run bundle && electron-builder --mac dmg --arm64 --x64"
+    "dist:mac": "npm run bundle && electron-builder --mac dmg --arm64 --publish never && electron-builder --mac dmg --x64 --publish never"
   },
   "devDependencies": {
     "@fontsource/ibm-plex-mono": "5.3.0",
