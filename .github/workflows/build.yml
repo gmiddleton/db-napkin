@@ -1,7 +1,8 @@
 name: Build
 
-# Runs when you push a version tag (git tag v1.0.1 && git push --tags)
-# or when started by hand from the Actions tab.
+# Runs when you push a version tag (git tag v1.0.1 && git push --tags),
+# or from the Actions tab: Build → Run workflow. A run started by hand
+# releases the version in package.json and creates its tag (v1.0.0 etc).
 on:
   push:
     tags: ['v*']
@@ -46,10 +47,11 @@ jobs:
           path: dist/*.dmg
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     needs: [linux, mac]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -57,7 +59,9 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/* \
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="v$(node -p "require('./package.json').version")"; fi
+          gh release create "$TAG" out/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Napkin $GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Napkin $TAG" \
             --notes "Debian: napkin_*_amd64.deb · Mac (Apple Silicon): *-arm64.dmg · Mac (Intel): Napkin-*.dmg without arm64"
