@@ -2,6 +2,8 @@
 name = "db-napkin"
 version = "2.0.0"
 edition = "2021"
+# The oldest Rust the dependencies build with.
+rust-version = "1.89"
 description = "A quick, native scratchpad for sketching database tables and the links between them."
 license = "MIT"
 publish = false

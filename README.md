@@ -64,7 +64,19 @@ Open `DB-Napkin-2.0.0.dmg` and drag DB Napkin to Applications. It runs on Apple 
 
 ## Build it yourself
 
-Needs [Rust](https://rustup.rs).
+Needs Rust 1.89 or newer and a C linker. On Ubuntu 26.04 or later, both come from apt:
+
+```bash
+sudo apt install cargo build-essential
+```
+
+On Debian and older Ubuntu releases the packaged Rust is too old, so install it through rustup (also in apt):
+
+```bash
+sudo apt install rustup build-essential && rustup default stable
+```
+
+Then:
 
 ```bash
 cargo run --release
