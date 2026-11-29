@@ -1,0 +1,72 @@
+{
+  "name": "napkin",
+  "productName": "Napkin",
+  "version": "1.0.0",
+  "description": "A bare-bones spreadsheet scratchpad for sketching database tables in meetings.",
+  "main": "src/main.bundle.js",
+  "author": {
+    "name": "Napkin",
+    "email": "napkin@localhost"
+  },
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "bundle": "esbuild src/main.js --bundle --platform=node --target=node20 --external:electron --outfile=src/main.bundle.js --log-level=warning",
+    "start": "npm run bundle && electron .",
+    "dist:linux": "npm run bundle && electron-builder --linux deb AppImage",
+    "dist:mac": "npm run bundle && electron-builder --mac dmg --arm64 --x64"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@fontsource/ibm-plex-sans": "5.3.0",
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8",
+    "esbuild": "0.24.2",
+    "exceljs": "4.4.0"
+  },
+  "build": {
+    "appId": "app.napkin.desktop",
+    "productName": "Napkin",
+    "copyright": "Napkin",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "src/main.bundle.js",
+      "src/preload.js",
+      "src/index.html",
+      "src/styles.css",
+      "src/renderer.js",
+      "src/icon.png",
+      "src/fonts/**",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "deb",
+        "AppImage"
+      ],
+      "category": "Office",
+      "maintainer": "Napkin <napkin@localhost>",
+      "synopsis": "Spreadsheet scratchpad for sketching tables",
+      "executableName": "napkin"
+    },
+    "deb": {
+      "packageName": "napkin"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "dmg": {
+      "title": "Napkin"
+    },
+    "publish": null,
+    "afterPack": "build/adhoc-sign.js"
+  },
+  "homepage": "https://localhost/napkin"
+}

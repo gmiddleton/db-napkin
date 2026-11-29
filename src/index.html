@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<title>Napkin</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="16" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M1 6.5h16M6.5 6.5V17" stroke="currentColor" stroke-width="1.6"/></svg>
+      <span>Napkin</span>
+    </div>
+    <div class="grp" role="group" aria-label="Zoom">
+      <button id="zoomOut" aria-label="Zoom out">−</button>
+      <button id="zoomReset" aria-label="Reset zoom">100%</button>
+      <button id="zoomIn" aria-label="Zoom in">+</button>
+    </div>
+    <div class="sep"></div>
+    <button id="boldBtn" aria-pressed="false" aria-label="Bold">B</button>
+    <div class="sep"></div>
+    <div class="grp">
+      <button id="tableBtn">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="0.75" y="0.75" width="12.5" height="12.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="0.75" y="0.75" width="12.5" height="4" fill="currentColor"/><path d="M0.75 9h12.5M5 4.75v8.5M9 4.75v8.5" stroke="currentColor" stroke-width="1.2"/></svg>
+        Make table
+      </button>
+      <button id="untableBtn" disabled>Remove table</button>
+      <div id="swatches" class="swatches" hidden></div>
+    </div>
+    <div class="sep"></div>
+    <div class="grp">
+      <button id="undoBtn" disabled>Undo</button>
+      <button id="redoBtn" disabled>Redo</button>
+    </div>
+    <span class="spacer"></span>
+    <button id="clearBtn" class="ghost">Clear sheet</button>
+    <button id="exportBtn" class="primary">
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.5v7.5M3.75 5.75 7 9l3.25-3.25M1.75 10.5v2h10.5v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Export .xlsx
+    </button>
+  </header>
+
+  <main id="scroller" class="scroller" tabindex="0" aria-label="Spreadsheet">
+    <div id="wrap" class="wrap">
+      <table id="grid">
+        <colgroup id="cols"></colgroup>
+        <thead><tr id="headRow"></tr></thead>
+        <tbody id="body"></tbody>
+      </table>
+      <div id="sel" class="sel" hidden></div>
+      <div id="act" class="act"></div>
+      <input id="editor" class="editor" autocomplete="off" spellcheck="false" hidden>
+    </div>
+  </main>
+
+  <footer class="status">
+    <span id="ref">A1</span>
+    <span id="info"></span>
+    <span class="hint" id="hint"></span>
+  </footer>
+</div>
+
+<script src="renderer.js"></script>
+</body>
+</html>
