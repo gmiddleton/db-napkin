@@ -1903,22 +1903,44 @@ impl NapkinApp {
             }
             separator(ui, pal);
 
-            // In the same wrapping row as the rest, so a narrow window moves it
-            // to a second line instead of overlapping other buttons.
-            let export = Button::new(RichText::new("Export .xlsx").color(pal.on_accent).family(bold_family()))
-                .fill(pal.accent)
-                .min_size(Vec2::new(0.0, 28.0));
-            if ui.add(export).on_hover_text(format!("Export to an Excel file ({m} E)")).clicked() {
+            // Export and Copy Mermaid share one menu to keep the toolbar on one line.
+            let mut export_xlsx = false;
+            let mut mermaid = false;
+            ui.scope(|ui| {
+                let w = &mut ui.visuals_mut().widgets;
+                for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+                    v.weak_bg_fill = pal.accent;
+                    v.bg_fill = pal.accent;
+                    v.fg_stroke.color = pal.on_accent;
+                }
+                ui.menu_button(RichText::new("Export…").family(bold_family()).color(pal.on_accent), |ui| {
+                    ui.reset_style();
+                    ui.set_min_width(260.0);
+                    if ui
+                        .add(Button::new("Excel file (.xlsx)…").shortcut_text(format!("{m} E")))
+                        .on_hover_text("With the bold text, table colours and column widths")
+                        .clicked()
+                    {
+                        export_xlsx = true;
+                        ui.close_menu();
+                    }
+                    if ui
+                        .add(Button::new("Copy as Mermaid diagram").shortcut_text(format!("{m} Shift M")))
+                        .on_hover_text("The tables, their columns and connections as a Mermaid diagram, to paste into GitHub, GitLab, Notion or docs")
+                        .clicked()
+                    {
+                        mermaid = true;
+                        ui.close_menu();
+                    }
+                })
+                .response
+                .on_hover_text("Export to Excel, or copy as a Mermaid diagram");
+            });
+            if export_xlsx {
                 self.export(ui.ctx());
                 acted = true;
             }
-            if ui
-                .button("Copy Mermaid")
-                .on_hover_text(format!(
-                    "Copy the tables and connections as a Mermaid ER diagram, to paste into GitHub, GitLab, Notion or docs ({m} Shift M)"
-                ))
-                .clicked()
-            {
+            if mermaid {
                 self.copy_mermaid(ui.ctx());
                 acted = true;
             }

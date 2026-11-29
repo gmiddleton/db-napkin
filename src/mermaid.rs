@@ -1,10 +1,11 @@
-//! "Copy Mermaid": the tables and their connections as a Mermaid ER diagram.
+//! "Copy as Mermaid diagram": the tables and connections as plain boxes and
+//! lines, exactly as sketched: no guessed types or keys.
 //!
-//! Each table becomes an entity named after the title above it, with its
-//! header cells as attributes. A connection is drawn from the column it was
-//! made from (marked FK) to the column it points at (marked PK), as many-to-one.
+//! Mermaid's ER diagram needs a type for every column, so this uses its
+//! class diagram instead: each table is a box listing its column names, and
+//! each connection is a line labelled with the columns it joins.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::sheet::{Pos, Sheet, Table};
 
@@ -23,36 +24,6 @@ fn ident(s: &str, fallback: &str) -> String {
     }
 }
 
-/// Guesses a column's type from its example values.
-fn infer_type(values: &[&str]) -> &'static str {
-    let is_int = |v: &str| {
-        let d = v.strip_prefix('-').unwrap_or(v);
-        !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())
-    };
-    let is_decimal = |v: &str| v.parse::<f64>().is_ok() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.' || b == b'-');
-    let is_date = |v: &str| {
-        let b = v.as_bytes();
-        b.len() == 10
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-    };
-    let is_bool = |v: &str| matches!(v.to_ascii_lowercase().as_str(), "true" | "false");
-    if values.is_empty() {
-        "string"
-    } else if values.iter().all(|v| is_int(v)) {
-        "int"
-    } else if values.iter().all(|v| is_decimal(v)) {
-        "decimal"
-    } else if values.iter().all(|v| is_date(v)) {
-        "date"
-    } else if values.iter().all(|v| is_bool(v)) {
-        "boolean"
-    } else {
-        "string"
-    }
-}
-
 fn title<'a>(sheet: &'a Sheet, t: &Table) -> Option<&'a str> {
     if t.rect.r1 == 0 {
         return None;
@@ -62,7 +33,7 @@ fn title<'a>(sheet: &'a Sheet, t: &Table) -> Option<&'a str> {
 
 /// The diagram, plus how many tables and connections it contains.
 pub fn to_mermaid(sheet: &Sheet) -> (String, usize, usize) {
-    // Entity names, made unique.
+    // Table names, made unique.
     let mut used = HashSet::new();
     let names: Vec<String> = sheet
         .tables
@@ -80,56 +51,37 @@ pub fn to_mermaid(sheet: &Sheet) -> (String, usize, usize) {
         })
         .collect();
 
-    // Connections between two table columns, as (from, to) header cells.
-    let header = |p: Pos| sheet.column_header(p).map(|h| (sheet.table_index_at(h).unwrap(), h));
-    let links: Vec<((usize, Pos), (usize, Pos))> =
-        sheet.links.iter().filter_map(|&(a, b)| Some((header(a)?, header(b)?))).collect();
-    let mut keys: HashMap<Pos, (bool, bool)> = HashMap::new(); // (PK, FK)
-    for ((_, from), (_, to)) in &links {
-        keys.entry(*to).or_default().0 = true;
-        keys.entry(*from).or_default().1 = true;
+    let mut out = String::from("classDiagram\n");
+    for (i, t) in sheet.tables.iter().enumerate() {
+        let columns: Vec<String> = (t.rect.c1..=t.rect.c2)
+            .map(|c| sheet.get((t.rect.r1, c)))
+            .filter(|v| !v.trim().is_empty())
+            .enumerate()
+            .map(|(k, v)| ident(v, &format!("column_{}", k + 1)))
+            .collect();
+        if columns.is_empty() {
+            out.push_str(&format!("    class {}\n", names[i]));
+        } else {
+            out.push_str(&format!("    class {} {{\n", names[i]));
+            for c in columns {
+                out.push_str(&format!("        {c}\n"));
+            }
+            out.push_str("    }\n");
+        }
     }
 
-    let mut out = String::from("erDiagram\n");
-    for (i, t) in sheet.tables.iter().enumerate() {
-        out.push_str(&format!("    {} {{\n", names[i]));
-        let mut seen = HashSet::new();
-        for c in t.rect.c1..=t.rect.c2 {
-            let h = (t.rect.r1, c);
-            let label = sheet.get(h);
-            if label.trim().is_empty() {
-                continue;
-            }
-            let mut attr = ident(label, &format!("column_{}", c + 1));
-            let base = attr.clone();
-            let mut n = 2;
-            while !seen.insert(attr.clone()) {
-                attr = format!("{base}_{n}");
-                n += 1;
-            }
-            let values: Vec<&str> =
-                (t.rect.r1 + 1..=t.rect.r2).map(|r| sheet.get((r, c)).trim()).filter(|v| !v.is_empty()).collect();
-            let key = match keys.get(&h) {
-                Some((true, true)) => " PK, FK",
-                Some((true, false)) => " PK",
-                Some((false, true)) => " FK",
-                _ => "",
-            };
-            out.push_str(&format!("        {} {}{}\n", infer_type(&values), attr, key));
-        }
-        out.push_str("    }\n");
+    // Connections between two table columns.
+    let header = |p: Pos| sheet.column_header(p).map(|h| (sheet.table_index_at(h).unwrap(), h));
+    let mut links = 0;
+    for &(a, b) in &sheet.links {
+        let (Some((ta, ha)), Some((tb, hb))) = (header(a), header(b)) else { continue };
+        let (ca, cb) = (sheet.get(ha).trim(), sheet.get(hb).trim());
+        let label = if ca == cb { ca.to_string() } else { format!("{ca} = {cb}") };
+        let label: String = label.chars().filter(|c| !c.is_control()).collect();
+        out.push_str(&format!("    {} -- {} : {}\n", names[ta], names[tb], label));
+        links += 1;
     }
-    for ((ti, from), (tj, to)) in &links {
-        let (f, t) = (sheet.get(*from).trim(), sheet.get(*to).trim());
-        let label = if f == t { f.to_string() } else { format!("{f} to {t}") };
-        out.push_str(&format!(
-            "    {} ||--o{{ {} : \"{}\"\n",
-            names[*tj],
-            names[*ti],
-            label.replace('"', "'")
-        ));
-    }
-    (out, sheet.tables.len(), links.len())
+    (out, sheet.tables.len(), links)
 }
 
 #[cfg(test)]
@@ -138,7 +90,7 @@ mod tests {
     use crate::sheet::Rect;
 
     #[test]
-    fn star_schema() {
+    fn tables_and_connections_as_sketched() {
         let mut s = Sheet::default();
         let put = |s: &mut Sheet, r: usize, c: usize, vals: &[&str]| {
             for (i, v) in vals.iter().enumerate() {
@@ -150,27 +102,28 @@ mod tests {
         put(&mut s, 3, 0, &["20250101", "2025-01-01"]);
         s.make_table(Rect { r1: 2, c1: 0, r2: 3, c2: 1 });
         put(&mut s, 8, 3, &["fact_sales"]);
-        put(&mut s, 9, 3, &["sale id", "date_key", "amount", "paid"]);
-        put(&mut s, 10, 3, &["1", "20250101", "2.50", "true"]);
-        s.make_table(Rect { r1: 9, c1: 3, r2: 10, c2: 6 });
-        s.add_link((10, 4), (3, 0)); // from a fact cell to a dim cell: snaps to headers
+        put(&mut s, 9, 3, &["sale id", "date_key", "amount"]);
+        put(&mut s, 10, 3, &["1", "20250101", "2.50"]);
+        s.make_table(Rect { r1: 9, c1: 3, r2: 10, c2: 5 });
+        s.add_link((10, 4), (3, 0)); // cells snap to their column headers
+        s.add_link((9, 3), (2, 1)); // differently named columns
 
         let (text, tables, links) = to_mermaid(&s);
-        assert_eq!((tables, links), (2, 1));
+        assert_eq!((tables, links), (2, 2));
         assert_eq!(
             text,
-            "erDiagram
-    dim_date {
-        int date_key PK
-        date date
+            "classDiagram
+    class dim_date {
+        date_key
+        date
     }
-    fact_sales {
-        int sale_id
-        int date_key FK
-        decimal amount
-        boolean paid
+    class fact_sales {
+        sale_id
+        date_key
+        amount
     }
-    dim_date ||--o{ fact_sales : \"date_key\"
+    fact_sales -- dim_date : date_key
+    fact_sales -- dim_date : sale id = date
 "
         );
     }
@@ -181,12 +134,13 @@ mod tests {
         assert_eq!(ident("2fa codes", "x"), "_2fa_codes");
         assert_eq!(ident("  ", "table_3"), "table_3");
         let mut s = Sheet::default();
-        s.set((0, 0), "id");
-        s.set((0, 1), "id");
-        s.make_table(Rect { r1: 0, c1: 0, r2: 0, c2: 1 });
-        s.make_table(Rect { r1: 5, c1: 0, r2: 5, c2: 0 });
+        s.set((0, 0), "users");
+        s.set((0, 4), "users");
+        s.set((1, 0), "id");
+        s.make_table(Rect { r1: 1, c1: 0, r2: 2, c2: 0 });
+        s.make_table(Rect { r1: 1, c1: 4, r2: 2, c2: 4 });
         let (text, _, _) = to_mermaid(&s);
-        assert!(text.contains("table_1 {\n        string id\n        string id_2\n    }"));
-        assert!(text.contains("table_2 {\n    }"));
+        assert!(text.contains("class users {\n        id\n    }"));
+        assert!(text.contains("class users_2\n"));
     }
 }

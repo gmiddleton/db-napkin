@@ -5,7 +5,7 @@
 
 A quick, native scratchpad for sketching database designs: the digital version of drawing tables on a napkin during a meeting. Type column names into a grid, turn them into tables, and connect related columns, such as a foreign key and the key it references. It opens instantly and saves as you go.
 
-![Sketching a star schema in DB Napkin: four dimension tables and a fact table, connected column to column](docs/demo.gif)
+![Sketching a star schema in DB Napkin: four dimension tables and a fact table are typed in, connected column to column, then moved around the sheet](docs/demo.gif)
 
 ## Download
 
@@ -26,7 +26,7 @@ Every build is also available from the [Actions tab](https://github.com/gmiddlet
 
 1. Type the table's column names across a row, and a row or two of example data underneath if you like. A name in the cell above makes a good table title.
 2. Select the cells and press **Make table** (`Ctrl`/`⌘` + `T`). With one cell selected, it uses the filled block around it. The first row becomes the coloured header; pick another colour from the swatches.
-3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. Connect from the foreign key to the key it references. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
+3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
 4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
 5. To move a table, drag it by its outer border (the cursor turns into a hand), or hold `Alt` (`⌥` on a Mac) and drag it from anywhere inside. Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
 
@@ -43,39 +43,39 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   - Once a napkin has a file, changes are written to it about a second after you stop typing.
   - A napkin you haven't saved yet is kept anyway, and DB Napkin reopens it next time you start it.
   - With autosave off, DB Napkin asks before discarding unsaved changes.
-- **Export .xlsx** (`Ctrl`/`⌘` + `E`) writes an Excel file with the bold text, table colours and column widths. Connections aren't exported.
-- **Copy Mermaid** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/syntax/entityRelationshipDiagram.html) ER diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. Each table is named after its title, column types are guessed from the example rows (`int`, `decimal`, `date`, `boolean`, otherwise `string`), and a connection marks the column you connected from as `FK` and the one you connected to as `PK`. The example above comes out as:
+- **Export… → Excel file** (`Ctrl`/`⌘` + `E`) writes an .xlsx with the bold text, table colours and column widths. Connections aren't exported.
+- **Export… → Copy as Mermaid diagram** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/) diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. It's exactly what's on the napkin: each table's name and column names, and a line for each connection labelled with the column it joins on. The example above comes out as:
 
   ```mermaid
-  erDiagram
-      dim_date {
-          int date_key PK
-          date date
+  classDiagram
+      class dim_date {
+          date_key
+          date
       }
-      dim_customer {
-          int customer_key PK
-          string name
+      class dim_customer {
+          customer_key
+          name
       }
-      dim_product {
-          int product_key PK
-          string name
+      class dim_product {
+          product_key
+          name
       }
-      dim_store {
-          int store_key PK
-          string city
+      class dim_store {
+          store_key
+          city
       }
-      fact_sales {
-          int sale_id
-          int date_key FK
-          int customer_key FK
-          int product_key FK
-          int store_key FK
-          decimal amount
+      class fact_sales {
+          sale_id
+          date_key
+          customer_key
+          product_key
+          store_key
+          amount
       }
-      dim_date ||--o{ fact_sales : "date_key"
-      dim_customer ||--o{ fact_sales : "customer_key"
-      dim_product ||--o{ fact_sales : "product_key"
-      dim_store ||--o{ fact_sales : "store_key"
+      fact_sales -- dim_date : date_key
+      fact_sales -- dim_customer : customer_key
+      fact_sales -- dim_product : product_key
+      fact_sales -- dim_store : store_key
   ```
 - Copy pastes into docs and chat as a table; paste accepts tab-separated text from spreadsheets.
 
@@ -139,6 +139,6 @@ Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 M
 - `src/editor.rs`: typing inside a cell
 - `src/doc.rs`: `.napkin` files, autosave session and settings
 - `src/export.rs`: Excel export
-- `src/mermaid.rs`: Copy Mermaid
+- `src/mermaid.rs`: Copy as Mermaid diagram
 - `assets/`: IBM Plex fonts (SIL Open Font License) and the icon
 - `docs/`: README images and an example napkin
