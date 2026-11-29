@@ -215,6 +215,15 @@ mod tests {
     }
 
     #[test]
+    fn the_example_napkin_opens() {
+        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/examples/star-schema.napkin"));
+        let doc = load(path, 120.0).unwrap();
+        assert_eq!(doc.sheet.tables.len(), 5);
+        assert_eq!(doc.sheet.links.len(), 4);
+        assert_eq!(doc.sheet.get((9, 3)), "sale_id");
+    }
+
+    #[test]
     fn rejects_other_files_and_drops_out_of_range_data() {
         let path = std::env::temp_dir().join(format!("napkin-bad-{}.napkin", std::process::id()));
         std::fs::write(&path, b"not json").unwrap();

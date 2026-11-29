@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, text::CCursor, text::CCursorRange, Align, Align2, Button, Color32, CornerRadius, CursorIcon, Event,
+    self, Align, Align2, Button, Color32, CornerRadius, CursorIcon, Event,
     EventFilter, FontData, FontDefinitions, FontFamily, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Pos2,
-    Modal, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Theme, Vec2, ViewportCommand, Visuals,
+    Modal, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Theme, Vec2, ViewportCommand, Visuals,
 };
+use crate::editor::LineEdit;
 
 use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
@@ -22,11 +23,32 @@ const MIN_COL_W: f32 = 36.0;
 const FONT: f32 = 13.5;
 const HEAD_FONT: f32 = 11.5;
 const PAD: f32 = 6.0;
-const ZOOMS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+/// Zoom levels, roughly 12% apart like LibreOffice's. Every way of zooming
+/// moves between these, so text is only ever drawn at a few sizes.
+const ZOOMS: [f32; 17] = [0.5, 0.55, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.4, 1.6, 1.8, 2.0, 2.25, 2.5, 2.8, 3.0];
+/// How far a pinch or Ctrl+scroll has to go to move one zoom level.
+const ZOOM_STEP_FACTOR: f32 = 1.06;
 const UNDO_LIMIT: usize = 300;
 /// Seconds of quiet before autosave writes.
 const AUTOSAVE_DELAY: f64 = 0.8;
 pub const APP_NAME: &str = "DB Napkin";
+
+fn grid_id() -> Id {
+    Id::new("napkin-grid")
+}
+
+/// Gives the grid keyboard focus, claiming Tab, arrows and Escape for it at
+/// once. Without the claim, a Tab arriving in the same frame (fast typing)
+/// would move egui's focus to a toolbar button and typing would stop.
+fn focus_grid(ctx: &egui::Context) {
+    ctx.memory_mut(|m| {
+        m.request_focus(grid_id());
+        m.set_focus_lock_filter(
+            grid_id(),
+            EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
+        );
+    });
+}
 
 fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
@@ -93,19 +115,24 @@ fn mix(a: Color32, b: Color32, amount: f32) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
+/// Text on a table's light body rows, in either theme.
+const TABLE_INK: Color32 = Color32::from_rgb(0x1c, 0x23, 0x20);
+
+/// Body rows of a table are light in both themes, like a printed table,
+/// so tables stand out from the grid; every other row has a faint band.
+fn table_row_fill(color: Color32, banded: bool) -> Color32 {
+    mix(color, Color32::WHITE, if banded { 0.14 } else { 0.05 })
+}
+
 fn table_color(i: usize) -> Color32 {
     let [r, g, b] = TABLE_COLORS[i % TABLE_COLORS.len()];
     Color32::from_rgb(r, g, b)
 }
 
+/// The cell being typed into.
 struct Edit {
     pos: Pos,
-    text: String,
-    /// Put the cursor at the end on the first frame.
-    fresh: bool,
-    /// Frames spent waiting for keyboard focus, and whether it arrived.
-    focus_wait: u8,
-    had_focus: bool,
+    line: LineEdit,
 }
 
 enum Drag {
@@ -132,18 +159,172 @@ enum Pending {
     Close,
 }
 
-/// The route of a line between two cells: out of the facing sides, with one
-/// vertical run in between. Cells in overlapping columns are joined on the right.
-fn link_path(a: egui::Rect, b: egui::Rect, gap: f32) -> Vec<Pos2> {
-    let (ay, by) = (a.center().y, b.center().y);
-    let (sx, ex, mx) = if b.min.x >= a.max.x {
-        (a.max.x, b.min.x, (a.max.x + b.min.x) / 2.0)
-    } else if b.max.x <= a.min.x {
-        (a.min.x, b.max.x, (a.min.x + b.max.x) / 2.0)
+/// One end of a line: a column header cell, the table it heads, and the
+/// highest point the table occupies (its name row, if it has one).
+#[derive(Clone, Copy, Debug)]
+struct LinkEnd {
+    header: egui::Rect,
+    table: egui::Rect,
+    top: f32,
+}
+
+impl LinkEnd {
+    /// Lines meet a header in the middle.
+    fn x(&self) -> f32 {
+        self.header.center().x
+    }
+}
+
+/// Which way a line goes, and the group it shares lanes with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    /// Up and over two side-by-side tables; the y of the higher top.
+    Over(f32),
+    /// From the upper table's header round its side and down into the lower
+    /// header; the top-left corners of the upper and lower tables.
+    Around((f32, f32), (f32, f32)),
+}
+
+fn link_route(a: &LinkEnd, b: &LinkEnd) -> Route {
+    let corner = |e: &LinkEnd| (e.table.min.x, e.table.min.y);
+    if a.table.max.y <= b.top {
+        Route::Around(corner(a), corner(b))
+    } else if b.table.max.y <= a.top {
+        Route::Around(corner(b), corner(a))
     } else {
-        (a.max.x, b.max.x, a.max.x.max(b.max.x) + gap)
-    };
-    vec![Pos2::new(sx, ay), Pos2::new(mx, ay), Pos2::new(mx, by), Pos2::new(ex, by)]
+        Route::Over(a.top.min(b.top))
+    }
+}
+
+/// The line from header `a` to header `b`, entering each from above.
+/// Lanes (0, 1, 2…) move runs outwards so lines sharing a table stay apart:
+/// `lanes.0` for runs at the upper (or only) table, `lanes.1` at the lower one.
+fn link_path(a: &LinkEnd, b: &LinkEnd, gap: f32, spacing: f32, lanes: (usize, usize)) -> Vec<Pos2> {
+    let (ax, bx) = (a.x(), b.x());
+    let off = lanes.0 as f32 * spacing;
+    let off_lower = lanes.1 as f32 * spacing;
+    match link_route(a, b) {
+        Route::Over(top) => {
+            let y = top - gap - off;
+            vec![Pos2::new(ax, a.header.min.y), Pos2::new(ax, y), Pos2::new(bx, y), Pos2::new(bx, b.header.min.y)]
+        }
+        Route::Around(..) => {
+            let (upper, lower, flipped) = if a.table.max.y <= b.top { (a, b, false) } else { (b, a, true) };
+            let (ux, lx) = if flipped { (bx, ax) } else { (ax, bx) };
+            let ya = upper.top - gap - off;
+            let yb = lower.top - gap - off_lower;
+            let xs = if lx >= upper.table.center().x {
+                upper.table.max.x + gap + off
+            } else {
+                upper.table.min.x - gap - off
+            };
+            let mut pts = vec![
+                Pos2::new(ux, upper.header.min.y),
+                Pos2::new(ux, ya),
+                Pos2::new(xs, ya),
+                Pos2::new(xs, yb),
+                Pos2::new(lx, yb),
+                Pos2::new(lx, lower.header.min.y),
+            ];
+            if flipped {
+                pts.reverse();
+            }
+            pts
+        }
+    }
+}
+
+/// Gives each line its lanes: how many earlier lines run along the same
+/// upper table, and how many come down into the same lower table.
+fn link_lanes(routes: &[Route]) -> Vec<(usize, usize)> {
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5;
+    routes
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let before = &routes[..i];
+            match r {
+                Route::Over(top) => {
+                    (before.iter().filter(|o| matches!(o, Route::Over(t) if (t - top).abs() < 0.5)).count(), 0)
+                }
+                Route::Around(u, l) => (
+                    before.iter().filter(|o| matches!(o, Route::Around(ou, _) if near(*ou, *u))).count(),
+                    before.iter().filter(|o| matches!(o, Route::Around(_, ol) if near(*ol, *l))).count(),
+                ),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    fn r(x0: f32, y0: f32, x1: f32, y1: f32) -> egui::Rect {
+        egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
+    }
+
+    /// A table at (x, y), 3 columns of 100 and 4 rows of 20; `col`'s header.
+    fn end(x: f32, y: f32, col: f32, titled: bool) -> LinkEnd {
+        let table = r(x, y, x + 300.0, y + 80.0);
+        let header = r(x + col * 100.0, y, x + col * 100.0 + 100.0, y + 20.0);
+        LinkEnd { header, table, top: if titled { y - 20.0 } else { y } }
+    }
+
+    #[test]
+    fn both_ends_are_on_the_headers() {
+        let a = end(0.0, 0.0, 0.0, true);
+        let b = end(400.0, 300.0, 1.0, true);
+        let pts = link_path(&a, &b, 10.0, 6.0, (0, 0));
+        assert_eq!(pts.first().unwrap().y, a.header.min.y);
+        assert_eq!(pts.last().unwrap().y, b.header.min.y);
+        assert!(pts.first().unwrap().x > a.header.min.x && pts.first().unwrap().x < a.header.max.x);
+        assert!(pts.last().unwrap().x > b.header.min.x && pts.last().unwrap().x < b.header.max.x);
+        // Same route drawn from the other end.
+        let back = link_path(&b, &a, 10.0, 6.0, (0, 0));
+        assert_eq!(back.first(), pts.last());
+        assert_eq!(back.last(), pts.first());
+    }
+
+    #[test]
+    fn stacked_tables_go_round_the_upper_one_above_its_name() {
+        let a = end(0.0, 20.0, 0.0, true); // name row from y = 0
+        let b = end(100.0, 300.0, 1.0, true);
+        let pts = link_path(&a, &b, 10.0, 6.0, (0, 0));
+        assert_eq!(pts.len(), 6);
+        assert_eq!(pts[1].y, -10.0); // above the name row
+        assert_eq!(pts[2].x, 310.0); // past the upper table's right side
+        assert_eq!(pts[4].y, 270.0); // above the lower table's name row
+    }
+
+    #[test]
+    fn side_by_side_goes_over_the_top() {
+        let a = end(0.0, 0.0, 2.0, false);
+        let b = end(500.0, 40.0, 0.0, false);
+        let pts = link_path(&a, &b, 10.0, 6.0, (0, 0));
+        assert_eq!(pts.len(), 4);
+        assert_eq!(pts[1].y, -10.0);
+    }
+
+    #[test]
+    fn lines_sharing_a_table_get_separate_lanes() {
+        let (d1, d2, fact) = ((0.0, 0.0), (400.0, 0.0), (100.0, 300.0));
+        let routes = [
+            Route::Around(d1, fact),
+            Route::Around(d1, fact),
+            Route::Around(d2, fact),
+            Route::Over(5.0),
+            Route::Over(5.0),
+        ];
+        assert_eq!(link_lanes(&routes), vec![(0, 0), (1, 1), (0, 2), (0, 0), (1, 0)]);
+        let a = end(0.0, 20.0, 0.0, true);
+        let b = end(0.0, 300.0, 1.0, true);
+        let l0 = link_path(&a, &b, 10.0, 6.0, (0, 0));
+        let l1 = link_path(&a, &b, 10.0, 6.0, (1, 2));
+        assert_eq!(l1[1].y, l0[1].y - 6.0);
+        assert_eq!(l1[2].x, l0[2].x + 6.0);
+        assert_eq!(l1[4].y, l0[4].y - 12.0);
+    }
 }
 
 pub struct NapkinApp {
@@ -162,6 +343,14 @@ pub struct NapkinApp {
     scroll: Vec2,
     view: Vec2,
     pending_scroll: Option<Vec2>,
+    /// Where the cell editor was drawn last frame, and where its text starts,
+    /// for placing the cursor with a click.
+    edit_rect: Option<(egui::Rect, f32)>,
+    /// The grid's area on screen last frame, for zoom gestures.
+    grid_rect: Option<egui::Rect>,
+    /// Pinch / Ctrl+scroll so far, and when it last moved.
+    zoom_gesture: f32,
+    zoom_gesture_time: f64,
     flash: Option<(String, f64)>,
     clipboard: Option<arboard::Clipboard>,
     mod_key: &'static str,
@@ -219,6 +408,10 @@ impl NapkinApp {
             scroll: Vec2::ZERO,
             view: Vec2::new(800.0, 600.0),
             pending_scroll: None,
+            edit_rect: None,
+            grid_rect: None,
+            zoom_gesture: 1.0,
+            zoom_gesture_time: 0.0,
             flash: None,
             clipboard: None,
             mod_key: if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" },
@@ -283,12 +476,31 @@ impl NapkinApp {
         self.cell_rect(xs, (r.r1, r.c1)).union(self.cell_rect(xs, (r.r2, r.c2)))
     }
 
-    /// Where a line attaches to a cell: the whole table row when the cell is
-    /// in a table, so lines meet the table's border instead of crossing it.
-    fn link_anchor(&self, xs: &[f32], p: Pos) -> egui::Rect {
+    /// Where a line attaches to the column `p` is in (content coordinates).
+    fn link_end(&self, xs: &[f32], p: Pos) -> LinkEnd {
         match self.sheet.table_at(p) {
-            Some(t) => self.range_rect(xs, &Rect { r1: p.0, c1: t.rect.c1, r2: p.0, c2: t.rect.c2 }),
-            None => self.cell_rect(xs, p),
+            Some(t) => {
+                let table = self.range_rect(xs, &t.rect);
+                // A name written in the row above counts as part of the table.
+                let named = t.rect.r1 > 0 && (t.rect.c1..=t.rect.c2).any(|c| !self.sheet.get((t.rect.r1 - 1, c)).is_empty());
+                LinkEnd {
+                    header: self.cell_rect(xs, (t.rect.r1, p.1)),
+                    table,
+                    top: if named { table.min.y - self.row_h() } else { table.min.y },
+                }
+            }
+            None => {
+                let cell = self.cell_rect(xs, p);
+                LinkEnd { header: cell, table: cell, top: cell.min.y }
+            }
+        }
+    }
+
+    /// A column's name for messages: its header text, else its cell name.
+    fn column_label(&self, p: Pos) -> String {
+        match self.sheet.get(p) {
+            "" => cell_name(p),
+            name => name.to_string(),
         }
     }
 
@@ -364,17 +576,50 @@ impl NapkinApp {
         }
     }
 
-    fn set_zoom(&mut self, z: f32, anchor: Option<Vec2>) {
-        let z = (z * 1000.0).round() / 1000.0;
+    /// Changes the zoom keeping the top-left visible cell where it is, as
+    /// LibreOffice Calc does.
+    fn set_zoom(&mut self, z: f32) {
         let z = z.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
         if (z - self.zoom).abs() < 1e-4 {
             return;
         }
-        let k = z / self.zoom;
-        let a = anchor.unwrap_or(Vec2::ZERO);
+        // Where the top-left of the visible cells is, in rows and columns.
         let base = self.pending_scroll.unwrap_or(self.scroll);
+        let rows = base.y / self.row_h();
+        let xs = self.col_xs();
+        let left = base.x + self.row_head_w();
+        let col = (0..COLS).find(|&c| left < xs[c + 1]).unwrap_or(COLS - 1);
+        let frac = ((left - xs[col]) / (xs[col + 1] - xs[col])).clamp(0.0, 1.0);
+
         self.zoom = z;
-        self.pending_scroll = Some(((base + a) * k - a).max(Vec2::ZERO));
+        let xs = self.col_xs();
+        let x = xs[col] + frac * (xs[col + 1] - xs[col]) - self.row_head_w();
+        let y = rows * self.row_h();
+        self.pending_scroll = Some(Vec2::new(x, y).max(Vec2::ZERO));
+    }
+
+    /// Ctrl/⌘ + scroll and pinch over the grid. Small movements add up
+    /// until they reach the next zoom level.
+    fn handle_zoom_gesture(&mut self, ctx: &egui::Context) {
+        let (delta, pos, now) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos(), i.time));
+        if delta == 1.0 {
+            return;
+        }
+        if !self.grid_rect.is_some_and(|r| pos.is_some_and(|p| r.contains(p))) {
+            return;
+        }
+        if now - self.zoom_gesture_time > 0.4 {
+            self.zoom_gesture = 1.0;
+        }
+        self.zoom_gesture_time = now;
+        self.zoom_gesture *= delta;
+        if self.zoom_gesture >= ZOOM_STEP_FACTOR {
+            self.zoom_step(true);
+            self.zoom_gesture = 1.0;
+        } else if self.zoom_gesture <= 1.0 / ZOOM_STEP_FACTOR {
+            self.zoom_step(false);
+            self.zoom_gesture = 1.0;
+        }
     }
 
     fn zoom_step(&mut self, up: bool) {
@@ -384,22 +629,22 @@ impl NapkinApp {
             ZOOMS.iter().rev().copied().find(|v| *v < self.zoom - 0.001)
         };
         if let Some(z) = next {
-            self.set_zoom(z, None);
+            self.set_zoom(z);
         }
     }
 
     fn start_edit(&mut self, keep: bool, initial: &str) {
         let text = if keep { self.sheet.get(self.act).to_string() } else { initial.to_string() };
         self.head = self.act;
-        self.edit = Some(Edit { pos: self.act, text, fresh: true, focus_wait: 0, had_focus: false });
+        self.edit = Some(Edit { pos: self.act, line: LineEdit::new(&text) });
         self.ensure_visible(self.act);
     }
 
     fn commit_edit(&mut self) {
         if let Some(e) = self.edit.take() {
-            if self.sheet.get(e.pos) != e.text {
+            if self.sheet.get(e.pos) != e.line.text {
                 self.checkpoint();
-                self.sheet.set(e.pos, &e.text);
+                self.sheet.set(e.pos, &e.line.text);
             }
         }
     }
@@ -452,21 +697,55 @@ impl NapkinApp {
         }
     }
 
-    fn connect(&mut self) {
+    /// Starts (or cancels) connecting the selected column to another one.
+    fn connect(&mut self, ctx: &egui::Context) {
         self.commit_edit();
-        self.connect_from = match self.connect_from {
-            Some(_) => None,
-            None => Some(self.act),
+        if self.connect_from.take().is_some() {
+            return;
+        }
+        match self.sheet.column_header(self.act) {
+            Some(header) => self.connect_from = Some(header),
+            None => self.flash(ctx, "Select a column in a table first, then Connect."),
+        }
+    }
+
+    /// Finishes connect mode on the clicked cell.
+    fn connect_to(&mut self, ctx: &egui::Context, from: Pos, clicked: Pos) {
+        let Some(to) = self.sheet.column_header(clicked) else {
+            // Not a table column: keep waiting for one.
+            self.connect_from = Some(from);
+            self.flash(ctx, "Click a column in a table to connect it to.");
+            return;
         };
+        self.select(to, to);
+        if to == from || self.sheet.links.iter().any(|&(a, b)| (a, b) == (from, to) || (a, b) == (to, from)) {
+            return;
+        }
+        self.checkpoint();
+        self.sheet.add_link(from, to);
+        let msg = format!("Connected {} to {}", self.column_label(from), self.column_label(to));
+        self.flash(ctx, msg);
+    }
+
+    /// True if a line ends on a column that overlaps `r`.
+    fn link_touches(&self, (a, b): (Pos, Pos), r: &Rect) -> bool {
+        self.sheet.column_rect(a).intersects(r) || self.sheet.column_rect(b).intersects(r)
+    }
+
+    fn has_links_in_selection(&self) -> bool {
+        let r = self.selection();
+        self.sheet.links.iter().any(|&l| self.link_touches(l, &r))
     }
 
     fn remove_links(&mut self) {
         self.commit_edit();
-        let r = self.selection();
-        if self.sheet.has_links_in(&r) {
-            self.checkpoint();
-            self.sheet.remove_links_in(&r);
+        if !self.has_links_in_selection() {
+            return;
         }
+        let r = self.selection();
+        let keep: Vec<(Pos, Pos)> = self.sheet.links.iter().copied().filter(|&l| !self.link_touches(l, &r)).collect();
+        self.checkpoint();
+        self.sheet.links = keep;
     }
 
     // ---------- Files ----------
@@ -782,7 +1061,7 @@ impl NapkinApp {
                 Key::A => self.select((0, 0), (ROWS - 1, COLS - 1)),
                 Key::Equals | Key::Plus => self.zoom_step(true),
                 Key::Minus => self.zoom_step(false),
-                Key::Num0 => self.set_zoom(1.0, None),
+                Key::Num0 => self.set_zoom(1.0),
                 Key::E => self.export(ctx),
                 Key::N => self.request(ctx, Pending::New),
                 Key::O => self.open_dialog(ctx),
@@ -792,7 +1071,8 @@ impl NapkinApp {
                 Key::S => {
                     self.save(ctx);
                 }
-                Key::L => self.connect(),
+                Key::L => self.connect(ctx),
+                Key::T => self.make_table(ctx),
                 _ => return false,
             }
             return true;
@@ -818,35 +1098,96 @@ impl NapkinApp {
         true
     }
 
-    fn handle_input(&mut self, ctx: &egui::Context) {
-        if self.edit.is_some() {
-            // Bold still works mid-edit: keep the typed text, then toggle.
-            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::B)) {
-                self.toggle_bold();
+    /// The font a cell's text is drawn in.
+    fn cell_font(&self, p: Pos) -> FontId {
+        let family = if self.sheet.is_header(p) || self.sheet.is_bold(p) { bold_family() } else { FontFamily::Proportional };
+        FontId::new(FONT * self.zoom, family)
+    }
+
+    /// A key while a cell is being edited. Returns false if the grid should
+    /// handle it instead (after the edit has been committed).
+    fn edit_key(&mut self, ctx: &egui::Context, key: Key, m: Modifiers) -> bool {
+        let Some(e) = self.edit.as_mut() else { return false };
+        let line = &mut e.line;
+        if m.command {
+            match key {
+                Key::A => line.select_all(),
+                // Undo while typing puts the cell back as it was.
+                Key::Z => {
+                    let original = self.sheet.get(e.pos).to_string();
+                    *line = LineEdit::new(&original);
+                }
+                // Copy, cut and paste arrive as their own events.
+                Key::C | Key::X | Key::V => {}
+                // Anything else (bold, save, zoom…) applies to the cell.
+                _ => {
+                    self.commit_edit();
+                    return false;
+                }
             }
-            return;
+            return true;
         }
-        // Keys belong to the grid unless another widget has keyboard focus.
-        let focused = ctx.memory(|m| m.focused());
-        if focused.is_some() && focused != Some(Id::new("napkin-grid")) {
-            return;
+        match key {
+            Key::Backspace => line.backspace(),
+            Key::Delete => line.delete(),
+            Key::ArrowLeft => line.left(m.shift),
+            Key::ArrowRight => line.right(m.shift),
+            Key::Home => line.home(m.shift),
+            Key::End => line.end(m.shift),
+            Key::Escape => self.edit = None,
+            Key::Enter | Key::Tab | Key::ArrowUp | Key::ArrowDown => {
+                self.commit_edit();
+                match key {
+                    Key::Enter => self.move_by(if m.shift { -1 } else { 1 }, 0, false),
+                    Key::Tab => self.move_by(0, if m.shift { -1 } else { 1 }, false),
+                    Key::ArrowUp => self.move_by(-1, 0, false),
+                    _ => self.move_by(1, 0, false),
+                }
+            }
+            // Letters and digits arrive as text.
+            _ => {}
+        }
+        let _ = ctx;
+        true
+    }
+
+    /// All keyboard input, in the order it was typed. The grid and the cell
+    /// editor share one stream, so a fast typist's keys always land in the
+    /// right cell: everything after an Enter or Tab goes to the next one.
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        if ctx.memory(|m| m.focused()) != Some(grid_id()) {
+            focus_grid(ctx);
         }
         let events = ctx.input_mut(|i| std::mem::take(&mut i.events));
         let mut keep = Vec::with_capacity(events.len());
         for ev in events {
             match &ev {
-                Event::Text(t) => {
-                    if let Some(e) = &mut self.edit {
-                        e.text.push_str(t);
-                    } else {
-                        self.start_edit(false, t);
+                Event::Text(t) | Event::Ime(egui::ImeEvent::Commit(t)) => match &mut self.edit {
+                    Some(e) => e.line.insert(t),
+                    None if !t.trim().is_empty() || t == " " => self.start_edit(false, t),
+                    None => {}
+                },
+                Event::Copy | Event::Cut => match &mut self.edit {
+                    Some(e) => {
+                        let text = if e.line.has_selection() { e.line.selected_text().to_string() } else { e.line.text.clone() };
+                        if matches!(ev, Event::Cut) {
+                            if e.line.has_selection() {
+                                e.line.backspace();
+                            } else {
+                                e.line = LineEdit::new("");
+                            }
+                        }
+                        ctx.copy_text(text);
                     }
-                }
-                Event::Copy if self.edit.is_none() => self.copy(ctx, false),
-                Event::Cut if self.edit.is_none() => self.copy(ctx, true),
-                Event::Paste(t) if self.edit.is_none() => self.paste(t),
-                Event::Key { key, pressed: true, modifiers, .. } if self.edit.is_none() => {
-                    if !self.on_key(ctx, *key, *modifiers) {
+                    None => self.copy(ctx, matches!(ev, Event::Cut)),
+                },
+                Event::Paste(t) => match &mut self.edit {
+                    Some(e) => e.line.insert(t),
+                    None => self.paste(t),
+                },
+                Event::Key { key, pressed: true, modifiers, .. } => {
+                    let handled = self.edit_key(ctx, *key, *modifiers) || self.on_key(ctx, *key, *modifiers);
+                    if !handled {
                         keep.push(ev);
                     }
                 }
@@ -883,8 +1224,7 @@ impl NapkinApp {
     }
 
     fn grid(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let grid_id = Id::new("napkin-grid");
-        let editor_id = Id::new("napkin-editor");
+        let grid_id = grid_id();
         let size = self.content_size();
 
         let mut area = ScrollArea::both().id_salt("grid-scroll").auto_shrink(false).drag_to_scroll(false);
@@ -921,21 +1261,29 @@ impl NapkinApp {
                 }
             }
 
-            if pressed && resp.hovered() {
+            // A click inside the cell being edited moves the cursor.
+            let in_editor = pressed
+                && self.edit.is_some()
+                && pointer.is_some_and(|p| self.edit_rect.is_some_and(|(r, _)| r.contains(p)));
+            if in_editor {
+                if let (Some(pos), Some((_, text_x)), Some(p)) = (pointer, self.edit_rect, self.edit.as_ref().map(|e| e.pos)) {
+                    let f = self.cell_font(p);
+                    let line = &self.edit.as_ref().unwrap().line;
+                    let n = line.text.chars().count();
+                    let width = |i: usize| ui.fonts(|fonts| fonts.layout_no_wrap(line.prefix(i).to_string(), f.clone(), pal.fg).size().x);
+                    let target = pos.x - text_x;
+                    let i = (0..=n).min_by(|&a, &b| (width(a) - target).abs().total_cmp(&(width(b) - target).abs())).unwrap_or(n);
+                    self.edit.as_mut().unwrap().line.place(i);
+                }
+            } else if pressed && resp.hovered() {
                 if let Some(pos) = pointer {
                     self.commit_edit();
-                    resp.request_focus();
+                    focus_grid(ui.ctx());
                     let hit = self.hit(pos, origin, clip, &xs);
                     if let Some(from) = self.connect_from.take() {
                         self.last_press = None;
-                        if let Hit::Cell(to) = hit {
-                            if to != from && !self.sheet.links.iter().any(|&(a, b)| (a, b) == (from, to) || (a, b) == (to, from)) {
-                                self.checkpoint();
-                                self.sheet.add_link(from, to);
-                                let msg = format!("Connected {} to {}", cell_name(from), cell_name(to));
-                                self.flash(ui.ctx(), msg);
-                            }
-                            self.select(to, to);
+                        if let Hit::Cell(clicked) = hit {
+                            self.connect_to(ui.ctx(), from, clicked);
                         }
                     } else {
                     match hit {
@@ -1026,22 +1374,10 @@ impl NapkinApp {
                 }
             }
 
-            // Ctrl/⌘ + scroll, or pinch, zooms around the pointer.
-            let zoom_delta = ui.input(|i| i.zoom_delta());
-            if zoom_delta != 1.0 && resp.hovered() {
-                let anchor = pointer.map(|p| p - clip.min);
-                self.set_zoom(self.zoom * zoom_delta, anchor);
-            }
+            self.grid_rect = Some(clip);
 
-            if resp.has_focus() {
-                ui.memory_mut(|m| {
-                    m.set_focus_lock_filter(
-                        grid_id,
-                        EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
-                    )
-                });
-            } else if self.edit.is_none() && ui.memory(|m| m.focused().is_none()) {
-                resp.request_focus();
+            if resp.has_focus() || (self.edit.is_none() && ui.memory(|m| m.focused().is_none())) {
+                focus_grid(ui.ctx());
             }
 
             // ----- Paint -----
@@ -1063,10 +1399,8 @@ impl NapkinApp {
                 for r in t.rect.r1.max(r0)..=t.rect.r2.min(r1) {
                     let fill = if r == t.rect.r1 {
                         color
-                    } else if (r - t.rect.r1) % 2 == 0 {
-                        mix(color, pal.cell, 0.13)
                     } else {
-                        mix(color, pal.cell, 0.05)
+                        table_row_fill(color, (r - t.rect.r1) % 2 == 0)
                     };
                     let row = self.range_rect(&xs, &Rect { r1: r, c1: t.rect.c1, r2: r, c2: t.rect.c2 });
                     painter.rect_filled(to_screen(row), CornerRadius::ZERO, fill);
@@ -1089,7 +1423,7 @@ impl NapkinApp {
             for t in &self.sheet.tables {
                 let color = table_color(t.color);
                 let outline = to_screen(self.range_rect(&xs, &t.rect));
-                let inner_line = Stroke::new(1.0_f32, mix(color, pal.cell, 0.28));
+                let inner_line = Stroke::new(1.0_f32, mix(color, Color32::WHITE, 0.3));
                 for r in t.rect.r1 + 1..=t.rect.r2 {
                     let y = outline.min.y + (r - t.rect.r1) as f32 * row_h - 0.5;
                     painter.hline(outline.min.x..=outline.max.x, y, inner_line);
@@ -1103,6 +1437,53 @@ impl NapkinApp {
                 painter.rect_stroke(outline, CornerRadius::ZERO, Stroke::new(2.0_f32, color), StrokeKind::Inside);
             }
 
+            // Lines between cells.
+            let link_w = 1.6 * self.zoom.max(0.75);
+            let link_stroke = Stroke::new(link_w, pal.link);
+            let shift = |e: LinkEnd| LinkEnd {
+                header: to_screen(e.header),
+                table: to_screen(e.table),
+                top: e.top + origin.y,
+            };
+            let (gap, spacing) = (10.0 * self.zoom, 6.0 * self.zoom);
+            let ends: Vec<(LinkEnd, LinkEnd)> = self
+                .sheet
+                .links
+                .iter()
+                .map(|&(a, b)| (shift(self.link_end(&xs, a)), shift(self.link_end(&xs, b))))
+                .collect();
+            let routes: Vec<Route> = ends.iter().map(|(a, b)| link_route(a, b)).collect();
+            for ((a, b), lanes) in ends.iter().zip(link_lanes(&routes)) {
+                let pts = link_path(a, b, gap, spacing, lanes);
+                let (first, last) = (pts[0], pts[pts.len() - 1]);
+                painter.add(Shape::line(pts, link_stroke));
+                painter.circle_filled(first, 3.2 * self.zoom, pal.link);
+                painter.circle_filled(last, 3.2 * self.zoom, pal.link);
+            }
+            if let (Some(from), Some(pos)) = (self.connect_from, pointer) {
+                let from_end = shift(self.link_end(&xs, from));
+                let column = to_screen(self.range_rect(&xs, &self.sheet.column_rect(from)));
+                painter.rect_stroke(from_end.header, CornerRadius::ZERO, Stroke::new(2.0_f32, pal.link), StrokeKind::Inside);
+                // Preview: snap to the column under the pointer, if any.
+                let target = match self.hit(pos, origin, clip, &xs) {
+                    Hit::Cell(p) => self.sheet.column_header(p).filter(|&h| h != from),
+                    _ => None,
+                };
+                match target {
+                    Some(to) => {
+                        let to_end = shift(self.link_end(&xs, to));
+                        painter.rect_stroke(to_end.header, CornerRadius::ZERO, Stroke::new(2.0_f32, pal.link), StrokeKind::Inside);
+                        let pts = link_path(&from_end, &to_end, gap, spacing, (0, 0));
+                        painter.add(Shape::dashed_line(&pts, Stroke::new(link_w, pal.link), 6.0, 4.0));
+                    }
+                    None if cells_clip.contains(pos) => {
+                        painter.add(Shape::dashed_line(&[column.center_top(), pos], Stroke::new(link_w, pal.link), 6.0, 4.0));
+                    }
+                    None => {}
+                }
+                ui.ctx().request_repaint();
+            }
+
             // Text.
             for r in r0..=r1 {
                 for &c in &visible_cols {
@@ -1113,37 +1494,26 @@ impl NapkinApp {
                     }
                     let header = self.sheet.is_header(p);
                     let f = if header || self.sheet.is_bold(p) { bold_font.clone() } else { font.clone() };
-                    let color = if header { Color32::WHITE } else { pal.fg };
+                    let in_table = self.sheet.table_at(p).is_some();
+                    let color = match () {
+                        _ if header => Color32::WHITE,
+                        _ if in_table => TABLE_INK,
+                        _ => pal.fg,
+                    };
                     let rect = to_screen(self.cell_rect(&xs, p));
                     let galley = painter.layout_no_wrap(text.to_string(), f, color);
                     let pos = Pos2::new(rect.min.x + PAD * self.zoom, rect.center().y - galley.size().y / 2.0);
+                    if !in_table {
+                        // Lines pass behind labels such as table names, not through them.
+                        let halo = egui::Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(3.0, 0.0));
+                        painter.with_clip_rect(rect.intersect(cells_clip)).rect_filled(halo, CornerRadius::same(2), pal.cell);
+                    }
                     painter.with_clip_rect(rect.shrink2(Vec2::new(1.0, 0.0)).intersect(cells_clip)).galley(
                         pos,
                         galley,
                         color,
                     );
                 }
-            }
-
-            // Lines between cells.
-            let link_w = 1.6 * self.zoom.max(0.75);
-            let link_stroke = Stroke::new(link_w, pal.link);
-            for &(a, b) in &self.sheet.links {
-                let ra = to_screen(self.link_anchor(&xs, a));
-                let rb = to_screen(self.link_anchor(&xs, b));
-                let pts = link_path(ra, rb, 16.0 * self.zoom);
-                let (first, last) = (pts[0], pts[3]);
-                painter.add(Shape::line(pts, link_stroke));
-                painter.circle_filled(first, 3.2 * self.zoom, pal.link);
-                painter.circle_filled(last, 3.2 * self.zoom, pal.link);
-            }
-            if let (Some(from), Some(pos)) = (self.connect_from, pointer) {
-                let ra = to_screen(self.cell_rect(&xs, from));
-                painter.rect_stroke(ra, CornerRadius::ZERO, Stroke::new(2.0_f32, pal.link), StrokeKind::Inside);
-                if cells_clip.contains(pos) {
-                    painter.add(Shape::dashed_line(&[ra.center(), pos], Stroke::new(link_w, pal.link), 6.0, 4.0));
-                }
-                ui.ctx().request_repaint();
             }
 
             // Selection.
@@ -1219,72 +1589,54 @@ impl NapkinApp {
             hp.vline(corner.max.x - 0.5, corner.y_range(), line);
 
             // ----- Cell editor -----
+            self.edit_rect = None;
             let edit_pos = self.edit.as_ref().map(|e| e.pos);
             if let Some(p) = edit_pos {
                 let header = self.sheet.is_header(p);
-                let f = if header || self.sheet.is_bold(p) { bold_font.clone() } else { font.clone() };
+                let f = self.cell_font(p);
                 let cell = to_screen(self.cell_rect(&xs, p));
-                let zoom = self.zoom;
-                let edit = self.edit.as_mut().unwrap();
-                let text_w = ui.fonts(|fonts| fonts.layout_no_wrap(edit.text.clone(), f.clone(), pal.fg).size().x);
+                // The editor takes the look of the cell it is over.
+                let (edit_fill, edit_ink) = match self.sheet.table_at(p) {
+                    Some(t) if header => (table_color(t.color), Color32::WHITE),
+                    Some(t) => (table_row_fill(table_color(t.color), (p.0 - t.rect.r1) % 2 == 0), TABLE_INK),
+                    None => (pal.cell, pal.fg),
+                };
+                let line = &self.edit.as_ref().unwrap().line;
+                let measure = |s: &str| ui.fonts(|fonts| fonts.layout_no_wrap(s.to_string(), f.clone(), edit_ink).size().x);
+                let pad = PAD * self.zoom;
                 let rect = egui::Rect::from_min_size(
                     cell.min,
-                    Vec2::new(cell.width().max(text_w + 2.0 * PAD * zoom + 8.0), cell.height()),
+                    Vec2::new(cell.width().max(measure(&line.text) + 2.0 * pad + 8.0), cell.height()),
                 );
                 let ep = ui.painter().with_clip_rect(cells_clip);
-                ep.rect_filled(rect.expand(1.0), CornerRadius::ZERO, pal.cell);
+                ep.rect_filled(rect.expand(1.0), CornerRadius::ZERO, edit_fill);
                 ep.rect_stroke(rect.expand(1.0), CornerRadius::ZERO, Stroke::new(2.0_f32, pal.accent), StrokeKind::Inside);
 
-                // Keep asking for focus until it sticks: egui drops focus at the
-                // end of a frame in which a click finishes (e.g. a double-click).
-                if !edit.had_focus && !ui.memory(|m| m.has_focus(editor_id)) {
-                    ui.memory_mut(|m| m.request_focus(editor_id));
-                    edit.focus_wait += 1;
-                    ui.ctx().request_repaint();
+                let galley = ep.layout_no_wrap(line.text.clone(), f.clone(), edit_ink);
+                let text_pos = Pos2::new(rect.min.x + pad, rect.center().y - galley.size().y / 2.0);
+                let (a, b) = line.selection();
+                if a != b {
+                    let x0 = text_pos.x + measure(line.prefix(a));
+                    let x1 = text_pos.x + measure(line.prefix(b));
+                    let sel = egui::Rect::from_min_max(
+                        Pos2::new(x0, text_pos.y),
+                        Pos2::new(x1, text_pos.y + galley.size().y),
+                    );
+                    ep.rect_filled(sel, CornerRadius::ZERO, mix(pal.accent, edit_fill, 0.35));
                 }
-                if edit.fresh {
-                    edit.fresh = false;
-                    let mut state = TextEdit::load_state(ui.ctx(), editor_id).unwrap_or_default();
-                    let end = CCursor::new(edit.text.chars().count());
-                    state.cursor.set_char_range(Some(CCursorRange::one(end)));
-                    state.store(ui.ctx(), editor_id);
-                }
-                let pad = (PAD * zoom - 1.0).round() as i8;
-                let te = TextEdit::singleline(&mut edit.text)
-                    .id(editor_id)
-                    .font(f)
-                    .text_color(pal.fg)
-                    .frame(false)
-                    .margin(Margin::symmetric(pad, 0))
-                    .vertical_align(Align::Center)
-                    .lock_focus(true)
-                    .desired_width(rect.width());
-                let er = ui.put(rect, te);
-                let (had_focus, gave_up) = {
-                    let edit = self.edit.as_mut().unwrap();
-                    if er.has_focus() {
-                        edit.had_focus = true;
-                    }
-                    (edit.had_focus, !edit.had_focus && edit.focus_wait > 10)
-                };
-
-                let (enter, tab, esc, shift) = ui.input(|i| {
-                    (i.key_pressed(Key::Enter), i.key_pressed(Key::Tab), i.key_pressed(Key::Escape), i.modifiers.shift)
-                });
-                if esc {
-                    self.edit = None;
-                    resp.request_focus();
-                } else if enter || tab {
-                    self.commit_edit();
-                    resp.request_focus();
-                    if enter {
-                        self.move_by(if shift { -1 } else { 1 }, 0, false);
-                    } else {
-                        self.move_by(0, if shift { -1 } else { 1 }, false);
-                    }
-                } else if (had_focus && er.lost_focus()) || gave_up {
-                    self.commit_edit();
-                }
+                ep.galley(text_pos, galley.clone(), edit_ink);
+                let caret_x = text_pos.x + measure(line.prefix(line.cursor));
+                let caret = egui::Rect::from_min_max(
+                    Pos2::new(caret_x, text_pos.y),
+                    Pos2::new(caret_x + 1.5, text_pos.y + galley.size().y.max(FONT * self.zoom)),
+                );
+                ep.rect_filled(caret, CornerRadius::ZERO, edit_ink);
+                self.edit_rect = Some((rect, text_pos.x));
+                // Lets input methods (e.g. for Chinese or Japanese) place their window.
+                ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: caret }));
+            } else if resp.has_focus() {
+                let rect = to_screen(self.cell_rect(&xs, self.act));
+                ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: rect }));
             }
         });
 
@@ -1321,6 +1673,16 @@ impl NapkinApp {
                 self.save(ui.ctx());
                 acted = true;
             }
+            ui.add_space(4.0);
+            let mut autosave = self.autosave;
+            if ui
+                .checkbox(&mut autosave, "Autosave")
+                .on_hover_text("Save changes as you go. A napkin you haven't saved to a file yet is kept and reopened next time.")
+                .changed()
+            {
+                self.set_autosave(ui.ctx(), autosave);
+                acted = true;
+            }
             separator(ui, pal);
 
             if ui.add(Button::new("−").min_size(Vec2::new(30.0, 28.0))).on_hover_text(format!("Zoom out ({m} −)")).clicked() {
@@ -1329,7 +1691,7 @@ impl NapkinApp {
             }
             let pct = RichText::new(format!("{}%", (self.zoom * 100.0).round())).monospace();
             if ui.add(Button::new(pct).min_size(Vec2::new(58.0, 28.0))).on_hover_text(format!("Reset to 100% ({m} 0)")).clicked() {
-                self.set_zoom(1.0, None);
+                self.set_zoom(1.0);
                 acted = true;
             }
             if ui.add(Button::new("+").min_size(Vec2::new(30.0, 28.0))).on_hover_text(format!("Zoom in ({m} +)")).clicked() {
@@ -1349,7 +1711,7 @@ impl NapkinApp {
 
             if ui
                 .button("Make table")
-                .on_hover_text("Turn the selected cells into a table. The first row becomes the header. With one cell selected, the filled block around it is used.")
+                .on_hover_text(format!("Turn the selected cells into a table ({m} T). The first row holds the column names. With one cell selected, the filled block around it is used."))
                 .clicked()
             {
                 self.make_table(ui.ctx());
@@ -1384,16 +1746,18 @@ impl NapkinApp {
             let connect = Button::new("Connect").selected(self.connect_from.is_some());
             if ui
                 .add(connect)
-                .on_hover_text(format!("Draw a line from the selected cell to the next cell you click ({m} L)"))
+                .on_hover_text(format!(
+                    "Link the selected column to a column in another table, e.g. a foreign key ({m} L)"
+                ))
                 .clicked()
             {
-                self.connect();
+                self.connect(ui.ctx());
                 acted = true;
             }
-            let has_links = self.sheet.has_links_in(&self.selection());
+            let has_links = self.has_links_in_selection();
             if ui
                 .add_enabled(has_links, Button::new("Remove links"))
-                .on_hover_text("Remove the lines attached to the selected cells")
+                .on_hover_text("Remove the lines attached to the selected columns")
                 .clicked()
             {
                 self.remove_links();
@@ -1411,20 +1775,20 @@ impl NapkinApp {
                 self.redo();
                 acted = true;
             }
+            separator(ui, pal);
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let export = Button::new(RichText::new("Export .xlsx").color(pal.on_accent).family(bold_family()))
-                    .fill(pal.accent)
-                    .min_size(Vec2::new(0.0, 28.0));
-                if ui.add(export).on_hover_text(format!("Export to an Excel file ({m} E)")).clicked() {
-                    self.export(ui.ctx());
-                    acted = true;
-                }
-
-            });
+            // In the same wrapping row as the rest, so a narrow window moves it
+            // to a second line instead of overlapping other buttons.
+            let export = Button::new(RichText::new("Export .xlsx").color(pal.on_accent).family(bold_family()))
+                .fill(pal.accent)
+                .min_size(Vec2::new(0.0, 28.0));
+            if ui.add(export).on_hover_text(format!("Export to an Excel file ({m} E)")).clicked() {
+                self.export(ui.ctx());
+                acted = true;
+            }
         });
         if acted && self.edit.is_none() {
-            ui.memory_mut(|m| m.request_focus(Id::new("napkin-grid")));
+            focus_grid(ui.ctx());
         }
     }
 
@@ -1446,7 +1810,8 @@ impl NapkinApp {
             let now = ui.input(|i| i.time);
             if let Some(from) = self.connect_from {
                 ui.label(
-                    RichText::new(format!("Click the cell to connect {} to. Esc cancels.", cell_name(from))).color(pal.accent),
+                    RichText::new(format!("Click the column to connect {} to. Esc cancels.", self.column_label(from)))
+                        .color(pal.accent),
                 );
             } else {
             match &self.flash {
@@ -1482,16 +1847,6 @@ impl NapkinApp {
                 let name = format!("{}{}", self.file_name(), if self.path.is_some() { ".napkin" } else { "" });
                 let label = if state.is_empty() { name } else { format!("{name} · {state}") };
                 let m = self.mod_key;
-                let mut autosave = self.autosave;
-                if ui
-                    .checkbox(&mut autosave, RichText::new("Autosave").size(12.0))
-                    .on_hover_text("Save changes as you go. A napkin you haven't saved yet is kept and reopened next time.")
-                    .changed()
-                {
-                    self.set_autosave(ui.ctx(), autosave);
-                    ui.memory_mut(|m| m.request_focus(Id::new("napkin-grid")));
-                }
-                ui.add_space(8.0);
                 ui.label(RichText::new(label).color(pal.fg).size(12.0))
                     .on_hover_text(self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
                 ui.add_space(12.0);
@@ -1517,6 +1872,7 @@ impl eframe::App for NapkinApp {
         let pal = Palette::get(ctx.style().visuals.dark_mode);
         if self.pending.is_none() {
             self.handle_input(ctx);
+            self.handle_zoom_gesture(ctx);
         }
         self.autosave_tick(ctx);
 

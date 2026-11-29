@@ -91,6 +91,20 @@ impl Sheet {
         self.table_index_at(p).map(|i| &self.tables[i])
     }
 
+    /// The header cell of the table column `p` is in, if it is in a table.
+    pub fn column_header(&self, p: Pos) -> Option<Pos> {
+        self.table_at(p).map(|t| (t.rect.r1, p.1))
+    }
+
+    /// The whole table column `p` is in, header to last row; just `p`
+    /// when it is outside a table.
+    pub fn column_rect(&self, p: Pos) -> Rect {
+        match self.table_at(p) {
+            Some(t) => Rect { r1: t.rect.r1, c1: p.1, r2: t.rect.r2, c2: p.1 },
+            None => Rect { r1: p.0, c1: p.1, r2: p.0, c2: p.1 },
+        }
+    }
+
     /// True for the first row of a table, which is drawn as its header.
     pub fn is_header(&self, p: Pos) -> bool {
         self.table_at(p).is_some_and(|t| t.rect.r1 == p.0)
@@ -190,15 +204,6 @@ impl Sheet {
         }
         self.links.push((a, b));
         true
-    }
-
-    pub fn has_links_in(&self, r: &Rect) -> bool {
-        self.links.iter().any(|(a, b)| r.contains(*a) || r.contains(*b))
-    }
-
-    /// Removes every line that starts or ends inside `r`.
-    pub fn remove_links_in(&mut self, r: &Rect) {
-        self.links.retain(|(a, b)| !r.contains(*a) && !r.contains(*b));
     }
 
     pub fn to_tsv(&self, r: &Rect) -> String {
@@ -311,15 +316,23 @@ mod tests {
     }
 
     #[test]
-    fn links_are_unique_and_removed_by_either_end() {
+    fn column_helpers_snap_to_the_header() {
+        let mut s = Sheet::default();
+        s.make_table(Rect { r1: 2, c1: 1, r2: 5, c2: 3 });
+        assert_eq!(s.column_header((4, 2)), Some((2, 2)));
+        assert_eq!(s.column_header((9, 9)), None);
+        assert_eq!(s.column_rect((3, 3)), Rect { r1: 2, c1: 3, r2: 5, c2: 3 });
+        assert!(s.column_rect((9, 9)).is_single());
+    }
+
+    #[test]
+    fn links_are_unique_either_way_round() {
         let mut s = Sheet::default();
         assert!(s.add_link((0, 1), (9, 2)));
         assert!(!s.add_link((9, 2), (0, 1)));
         assert!(!s.add_link((3, 3), (3, 3)));
         assert!(s.add_link((0, 1), (4, 4)));
-        assert!(s.has_links_in(&Rect { r1: 9, c1: 2, r2: 9, c2: 2 }));
-        s.remove_links_in(&Rect { r1: 9, c1: 2, r2: 9, c2: 2 });
-        assert_eq!(s.links, vec![((0, 1), (4, 4))]);
+        assert_eq!(s.links, vec![((0, 1), (9, 2)), ((0, 1), (4, 4))]);
     }
 
     #[test]
