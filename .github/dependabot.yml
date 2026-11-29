@@ -1,0 +1,26 @@
+# Weekly update pull requests for the Rust crates and the GitHub Actions
+# used by the build. CI builds and tests each one before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # egui and eframe change their API between versions, so their updates
+      # come on their own and usually need code changes.
+      egui:
+        patterns: ["eframe", "egui*", "epaint*", "emath", "ecolor"]
+      # Everything else together, in one pull request.
+      crates:
+        patterns: ["*"]
+        exclude-patterns: ["eframe", "egui*", "epaint*", "emath", "ecolor"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
