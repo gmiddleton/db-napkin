@@ -13,6 +13,7 @@
   "scripts": {
     "bundle": "esbuild src/main.js --bundle --platform=node --target=node20 --external:electron --outfile=src/main.bundle.js --log-level=warning",
     "start": "npm run bundle && electron .",
+    "dist:deb": "npm run bundle && electron-builder --linux deb --publish never",
     "dist:linux": "npm run bundle && electron-builder --linux deb AppImage",
     "dist:mac": "npm run bundle && electron-builder --mac dmg --arm64 --x64"
   },

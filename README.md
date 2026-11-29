@@ -24,7 +24,7 @@ Nothing is saved automatically. Closing the window throws the sheet away. Export
 
 ## Install
 
-Download from the repo's **Releases** page.
+Download from the [latest release](https://github.com/gmiddleton/napkin/releases/latest), under **Assets**. Built files aren't kept in the repo itself.
 
 **Debian**
 
@@ -42,9 +42,23 @@ Open the `.dmg` (`-arm64` for Apple Silicon, the other one for Intel) and drag N
 xattr -cr /Applications/Napkin.app
 ```
 
-## Build it yourself
+## Build the .deb yourself
 
-Needs Node.js 20 or newer.
+On Debian, from a clone of this repo. It needs Node.js 18 or newer: on Debian 12, `sudo apt install nodejs npm`.
+
+```bash
+./scripts/build-deb.sh
+```
+
+That builds `dist/napkin_1.0.0_amd64.deb` and prints the install command. To build and install in one go:
+
+```bash
+./scripts/build-deb.sh --install
+```
+
+## Other builds
+
+Needs Node.js 18 or newer.
 
 ```bash
 npm ci
