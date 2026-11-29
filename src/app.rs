@@ -35,7 +35,7 @@ const AUTOSAVE_DELAY: f64 = 0.8;
 pub const APP_NAME: &str = "DB Napkin";
 
 fn grid_id() -> Id {
-    Id::new("napkin-grid")
+    Id::unique("napkin-grid")
 }
 
 /// Gives the grid keyboard focus, claiming Tab, arrows and Escape for it at
@@ -75,31 +75,31 @@ impl Palette {
         let hex = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
         if dark {
             Palette {
-                bg: hex(0x131715),
-                cell: hex(0x1a1f1d),
-                grid: hex(0x29302d),
-                line: hex(0x343c38),
-                head: hex(0x202623),
-                head_fg: hex(0x8b9690),
-                fg: hex(0xe3e9e6),
-                muted: hex(0x8b9690),
-                accent: hex(0x45b8a5),
-                on_accent: hex(0x0d1a17),
-                link: hex(0xb4c2bc),
+                bg: hex(0x161616),
+                cell: hex(0x1d1d1d),
+                grid: hex(0x2d2d2d),
+                line: hex(0x3a3a3a),
+                head: hex(0x232323),
+                head_fg: hex(0x8f8f8f),
+                fg: hex(0xe6e6e6),
+                muted: hex(0x8f8f8f),
+                accent: hex(0xd0d0d0),
+                on_accent: hex(0x161616),
+                link: hex(0xb4b4b4),
             }
         } else {
             Palette {
-                bg: hex(0xf3f5f4),
+                bg: hex(0xf4f4f4),
                 cell: hex(0xffffff),
-                grid: hex(0xe4e8e6),
-                line: hex(0xd3d9d6),
-                head: hex(0xeef1f0),
-                head_fg: hex(0x6a7571),
-                fg: hex(0x1c2320),
-                muted: hex(0x6a7571),
-                accent: hex(0x1f7a6d),
+                grid: hex(0xe6e6e6),
+                line: hex(0xd4d4d4),
+                head: hex(0xefefef),
+                head_fg: hex(0x6b6b6b),
+                fg: hex(0x1f1f1f),
+                muted: hex(0x6b6b6b),
+                accent: hex(0x3a3a3a),
                 on_accent: hex(0xffffff),
-                link: hex(0x46524d),
+                link: hex(0x4a4a4a),
             }
         }
     }
@@ -117,7 +117,7 @@ fn mix(a: Color32, b: Color32, amount: f32) -> Color32 {
 }
 
 /// Text on a table's light body rows, in either theme.
-const TABLE_INK: Color32 = Color32::from_rgb(0x1c, 0x23, 0x20);
+const TABLE_INK: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
 
 /// Body rows of a table are light in both themes, like a printed table,
 /// so tables stand out from the grid; every other row has a faint band.
@@ -385,7 +385,7 @@ impl NapkinApp {
         for (theme, dark) in [(Theme::Light, false), (Theme::Dark, true)] {
             ctx.set_visuals_of(theme, visuals(dark));
         }
-        ctx.style_mut(|s| {
+        ctx.all_styles_mut(|s| {
             s.spacing.button_padding = Vec2::new(10.0, 5.0);
             s.spacing.item_spacing = Vec2::new(6.0, 6.0);
             s.spacing.interact_size.y = 28.0;
@@ -545,6 +545,25 @@ impl NapkinApp {
         self.head = head;
     }
 
+    /// Jumps to a cell, or with `extend` stretches the selection to it.
+    fn go_to(&mut self, p: Pos, extend: bool) {
+        if extend {
+            self.head = p;
+        } else {
+            self.select(p, p);
+        }
+        self.ensure_visible(p);
+    }
+
+    /// The bottom-right corner of everything on the sheet.
+    fn last_used_cell(&self) -> Pos {
+        let mut end = (0, 0);
+        let mut grow = |(r, c): Pos| end = (end.0.max(r), end.1.max(c));
+        self.sheet.cells.keys().copied().for_each(&mut grow);
+        self.sheet.tables.iter().for_each(|t| grow((t.rect.r2, t.rect.c2)));
+        end
+    }
+
     fn move_by(&mut self, dr: isize, dc: isize, extend: bool) {
         let base = if extend { self.head } else { self.act };
         let r = (base.0 as isize + dr).clamp(0, ROWS as isize - 1) as usize;
@@ -601,27 +620,44 @@ impl NapkinApp {
         self.pending_scroll = Some(Vec2::new(x, y).max(Vec2::ZERO));
     }
 
-    /// Ctrl/⌘ + scroll and pinch over the grid. Small movements add up
-    /// until they reach the next zoom level.
+    /// Ctrl/⌘ + scroll and pinch over the grid. A mouse wheel moves one zoom
+    /// level per frame (a notch can arrive as more than one event); trackpad
+    /// scrolling and pinching add up until they reach the next level. Read
+    /// from the raw events, because egui smooths wheel input over frames.
     fn handle_zoom_gesture(&mut self, ctx: &egui::Context) {
-        let (delta, pos, now) = ctx.input(|i| (i.zoom_delta(), i.pointer.hover_pos(), i.time));
-        if delta == 1.0 {
-            return;
-        }
+        let (events, pos, now) = ctx.input(|i| (i.events.clone(), i.pointer.hover_pos(), i.time));
         if !self.grid_rect.is_some_and(|r| pos.is_some_and(|p| r.contains(p))) {
             return;
         }
-        if now - self.zoom_gesture_time > 0.4 {
-            self.zoom_gesture = 1.0;
+        let mut wheel = 0.0;
+        for e in events {
+            let factor = match e {
+                Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command || modifiers.ctrl => match unit {
+                    egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                        wheel += delta.y;
+                        continue;
+                    }
+                    // Trackpad scrolling, in points: about 40 points per level.
+                    egui::MouseWheelUnit::Point => ZOOM_STEP_FACTOR.powf(delta.y / 40.0),
+                },
+                Event::Zoom(f) => f,
+                _ => continue,
+            };
+            if now - self.zoom_gesture_time > 0.4 {
+                self.zoom_gesture = 1.0;
+            }
+            self.zoom_gesture_time = now;
+            self.zoom_gesture *= factor;
+            if self.zoom_gesture >= ZOOM_STEP_FACTOR {
+                self.zoom_step(true);
+                self.zoom_gesture = 1.0;
+            } else if self.zoom_gesture <= 1.0 / ZOOM_STEP_FACTOR {
+                self.zoom_step(false);
+                self.zoom_gesture = 1.0;
+            }
         }
-        self.zoom_gesture_time = now;
-        self.zoom_gesture *= delta;
-        if self.zoom_gesture >= ZOOM_STEP_FACTOR {
-            self.zoom_step(true);
-            self.zoom_gesture = 1.0;
-        } else if self.zoom_gesture <= 1.0 / ZOOM_STEP_FACTOR {
-            self.zoom_step(false);
-            self.zoom_gesture = 1.0;
+        if wheel != 0.0 {
+            self.zoom_step(wheel > 0.0);
         }
     }
 
@@ -957,7 +993,7 @@ impl NapkinApp {
     fn unsaved_dialog(&mut self, ctx: &egui::Context, pal: &Palette) {
         let Some(action) = self.pending.clone() else { return };
         let mut choice = None;
-        let modal = Modal::new(Id::new("unsaved-changes")).show(ctx, |ui| {
+        let modal = Modal::new(Id::unique("unsaved-changes")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             let heading = match self.path {
@@ -1093,6 +1129,8 @@ impl NapkinApp {
                 Key::L => self.connect(ctx),
                 Key::T => self.make_table(ctx),
                 Key::M if m.shift => self.copy_mermaid(ctx),
+                Key::Home => self.go_to((0, 0), m.shift),
+                Key::End => self.go_to(self.last_used_cell(), m.shift),
                 _ => return false,
             }
             return true;
@@ -1114,6 +1152,12 @@ impl NapkinApp {
             Key::ArrowDown => self.move_by(1, 0, m.shift),
             Key::ArrowLeft => self.move_by(0, -1, m.shift),
             Key::ArrowRight => self.move_by(0, 1, m.shift),
+            // Home goes to column A, and from column A to A1.
+            Key::Home => {
+                let from = if m.shift { self.head } else { self.act };
+                let to = if from.1 == 0 { (0, 0) } else { (from.0, 0) };
+                self.go_to(to, m.shift);
+            }
             Key::PageUp => self.move_by(-page, 0, m.shift),
             Key::PageDown => self.move_by(page, 0, m.shift),
             Key::Tab => self.move_by(0, if m.shift { -1 } else { 1 }, false),
@@ -1297,7 +1341,10 @@ impl NapkinApp {
         let grid_id = grid_id();
         let size = self.content_size();
 
-        let mut area = ScrollArea::both().id_salt("grid-scroll").auto_shrink(false).drag_to_scroll(false);
+        let mut area = ScrollArea::both().id_salt("grid-scroll").auto_shrink(false).scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..egui::scroll_area::ScrollSource::ALL
+        });
         if let Some(off) = self.pending_scroll.take() {
             let max = (size - self.view).max(Vec2::ZERO);
             area = area.scroll_offset(off.min(max));
@@ -1318,7 +1365,7 @@ impl NapkinApp {
                 // released again before the frame that handles the click.
                 let click_mod = |m: fn(&Modifiers) -> bool| {
                     i.events.iter().any(|e| {
-                        matches!(e, Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if m(modifiers))
+                        matches!(e, Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if m(&modifiers))
                     })
                 };
                 (
@@ -1363,7 +1410,7 @@ impl NapkinApp {
                     let f = self.cell_font(p);
                     let line = &self.edit.as_ref().unwrap().line;
                     let n = line.text.chars().count();
-                    let width = |i: usize| ui.fonts(|fonts| fonts.layout_no_wrap(line.prefix(i).to_string(), f.clone(), pal.fg).size().x);
+                    let width = |i: usize| ui.painter().layout_no_wrap(line.prefix(i).to_string(), f.clone(), pal.fg).size().x;
                     let target = pos.x - text_x;
                     let i = (0..=n).min_by(|&a, &b| (width(a) - target).abs().total_cmp(&(width(b) - target).abs())).unwrap_or(n);
                     self.edit.as_mut().unwrap().line.place(i);
@@ -1728,7 +1775,7 @@ impl NapkinApp {
                     None => (pal.cell, pal.fg),
                 };
                 let line = &self.edit.as_ref().unwrap().line;
-                let measure = |s: &str| ui.fonts(|fonts| fonts.layout_no_wrap(s.to_string(), f.clone(), edit_ink).size().x);
+                let measure = |s: &str| ui.painter().layout_no_wrap(s.to_string(), f.clone(), edit_ink).size().x;
                 let pad = PAD * self.zoom;
                 let rect = egui::Rect::from_min_size(
                     cell.min,
@@ -1759,14 +1806,24 @@ impl NapkinApp {
                 ep.rect_filled(caret, CornerRadius::ZERO, edit_ink);
                 self.edit_rect = Some((rect, text_pos.x));
                 // Lets input methods (e.g. for Chinese or Japanese) place their window.
-                ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: caret }));
+                ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput {
+                    purpose: Default::default(),
+                    rect,
+                    cursor_rect: caret,
+                    should_interrupt_composition: false,
+                }));
             } else if resp.has_focus() {
                 let rect = to_screen(self.cell_rect(&xs, self.act));
-                ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect, cursor_rect: rect }));
+                ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput {
+                    purpose: Default::default(),
+                    rect,
+                    cursor_rect: rect,
+                    should_interrupt_composition: false,
+                }));
             }
         });
 
-        self.scroll = out.state.offset;
+        self.scroll = out.state.clamped_offset();
         self.view = out.inner_rect.size();
     }
 
@@ -1922,7 +1979,7 @@ impl NapkinApp {
                         .clicked()
                     {
                         export_xlsx = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui
                         .add(Button::new("Copy as Mermaid diagram").shortcut_text(format!("{m} Shift M")))
@@ -1930,7 +1987,7 @@ impl NapkinApp {
                         .clicked()
                     {
                         mermaid = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                 })
                 .response
@@ -2026,8 +2083,9 @@ fn separator(ui: &mut egui::Ui, pal: &Palette) {
 }
 
 impl eframe::App for NapkinApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let pal = Palette::get(ctx.style().visuals.dark_mode);
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
+        let pal = Palette::get(ctx.theme() == Theme::Dark);
         if self.pending.is_none() {
             self.handle_input(ctx);
             self.handle_zoom_gesture(ctx);
@@ -2055,19 +2113,19 @@ impl eframe::App for NapkinApp {
             self.title = title;
         }
 
-        egui::TopBottomPanel::top("toolbar")
+        egui::Panel::top("toolbar")
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 10, bottom: 8 }))
             .show_separator_line(false)
-            .show(ctx, |ui| self.toolbar(ui, &pal));
+            .show(root, |ui| self.toolbar(ui, &pal));
 
-        egui::TopBottomPanel::bottom("status")
+        egui::Panel::bottom("status")
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 6, bottom: 8 }))
             .show_separator_line(false)
-            .show(ctx, |ui| self.status_bar(ui, &pal));
+            .show(root, |ui| self.status_bar(ui, &pal));
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 0, bottom: 0 }))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 Frame::new()
                     .fill(pal.cell)
                     .stroke(Stroke::new(1.0_f32, pal.line))
@@ -2079,7 +2137,7 @@ impl eframe::App for NapkinApp {
         self.unsaved_dialog(ctx, &pal);
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self) {
         // Last chance to keep work, e.g. when quitting from the macOS menu.
         if self.autosave {
             if let Some(path) = &self.path {

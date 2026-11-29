@@ -88,6 +88,8 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
 | `Enter` / `Tab` | Commits and moves down / right (`Shift` goes back) |
 | `Esc` | Cancels the edit, or cancels Connect |
 | Arrows, `Shift` + arrows | Move, extend the selection |
+| `Home` | Go to column A, or to A1 from column A |
+| `Ctrl`/`⌘` + `Home`, `Ctrl`/`⌘` + `End` | Go to A1, go to the last cell in use |
 | `Delete` / `Backspace` | Clears the selected cells |
 | `Ctrl`/`⌘` + `T` | Make table |
 | `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
@@ -98,17 +100,13 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
 
 ## Build it yourself
 
-Needs Rust 1.89 or newer and a C linker. On Ubuntu 26.04 or later, both come from apt:
-
-```bash
-sudo apt install cargo build-essential
-```
-
-On Debian and older Ubuntu releases the packaged Rust is too old, so install it through rustup (also in apt):
+Needs a recent Rust (1.95 or newer) and a C linker. The Rust that Debian and Ubuntu package is older than that, so install it through rustup, which is also in apt:
 
 ```bash
 sudo apt install rustup build-essential && rustup default stable
 ```
+
+If you installed `cargo` from apt before, installing `rustup` replaces it.
 
 Then:
 
