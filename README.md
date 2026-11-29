@@ -1,36 +1,48 @@
 # DB Napkin
 
-A quick, native scratchpad for sketching database designs, the digital version of drawing tables on a napkin during a meeting.
+[![Build](https://github.com/gmiddleton/db-napkin/actions/workflows/build.yml/badge.svg)](https://github.com/gmiddleton/db-napkin/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/gmiddleton/db-napkin?label=download)](https://github.com/gmiddleton/db-napkin/releases/latest)
 
-Type column names into a grid, turn them into tables, and draw lines between related columns (a foreign key to the column it references). There are no schemas to declare, no diagram layout to fight, no forms. It opens instantly, and your sketch is saved as you go.
+A quick, native scratchpad for sketching database designs: the digital version of drawing tables on a napkin during a meeting. Type column names into a grid, turn them into tables, and connect related columns, such as a foreign key and the key it references. It opens instantly and saves as you go.
 
-```
- users                         orders
-┌──────────┬─────────┐        ┌──────────┬─────────┐
-│ column   │ type    │        │ column   │ type    │
-├──────────┼─────────┤        ├──────────┼─────────┤
-│ id       │ bigint  │◀──┐    │ id       │ bigint  │
-│ email    │ text    │   └────│ user_id  │ bigint  │
-└──────────┴─────────┘        └──────────┴─────────┘
-```
+![Sketching a star schema in DB Napkin: four dimension tables and a fact table, connected column to column](docs/demo.gif)
 
-## Sketching a table
+## Download
 
-1. Type a table name, then the column names and types underneath, one row per column. Use any layout you like, such as `column | type | notes`.
-2. Select the cells and click **Make table** (with one cell selected, it uses the filled block around it). The first row becomes a coloured header row; pick a different colour from the swatches.
-3. To link two columns, select one, click **Connect** (`Ctrl`/`⌘` + `L`) and click the other. The line is routed around the tables. **Remove links** deletes the lines attached to the selected cells.
-4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as the table name or the primary key.
+| | |
+| --- | --- |
+| **Debian / Ubuntu** | [db-napkin_amd64.deb](https://github.com/gmiddleton/db-napkin/releases/latest/download/db-napkin_amd64.deb), then `sudo apt install ./db-napkin_amd64.deb` |
+| **macOS** (Apple Silicon and Intel) | [DB-Napkin.dmg](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.dmg), then drag DB Napkin to Applications |
 
-Zoom with − / +, `Ctrl`/`⌘` + `=` / `-` / `0`, `Ctrl`/`⌘` + scroll, or pinch on a trackpad. Drag a column header's edge to widen it.
+The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
+
+The Mac app isn't signed with an Apple Developer ID, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+Every build is also available from the [Actions tab](https://github.com/gmiddleton/db-napkin/actions/workflows/build.yml), on each run's summary page.
+
+## Sketching a schema
+
+![A star schema: dim_date, dim_customer, dim_product and dim_store above a fact_sales table, each dimension key connected to its column in fact_sales](docs/schema.png)
+
+1. Type the table's column names across a row, and a row or two of example data underneath if you like. A name in the cell above makes a good table title.
+2. Select the cells and press **Make table** (`Ctrl`/`⌘` + `T`). With one cell selected, it uses the filled block around it. The first row becomes the coloured header; pick another colour from the swatches.
+3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
+4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
+
+![Connecting fact_sales.store_key to dim_store.store_key: a dashed preview line runs between the two column headers](docs/connecting.png)
+
+Zoom works like LibreOffice Calc: −/+, `Ctrl`/`⌘` + `=`/`-`/`0`, `Ctrl`/`⌘` + scroll or a trackpad pinch all step through fixed zoom levels, keeping the top-left cell in place. Drag a column header's edge to widen it.
+
+Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try the sketch above.
 
 ## Saving
 
 - **New**, **Open…** and **Save** (`Ctrl`/`⌘` + `N` / `O` / `S`; **Save as** is `Shift` + `Ctrl`/`⌘` + `S`). Sketches are `.napkin` files: readable JSON, so they diff well in Git.
-- **Autosave** is on by default (toggle it in the status bar):
+- **Autosave** is the checkbox next to Save, on by default:
   - Once a napkin has a file, changes are written to it about a second after you stop typing.
   - A napkin you haven't saved yet is kept anyway, and DB Napkin reopens it next time you start it.
   - With autosave off, DB Napkin asks before discarding unsaved changes.
-- **Export .xlsx** (`Ctrl`/`⌘` + `E`) writes an Excel file with the bold text, table colours and column widths. Lines between cells aren't exported.
+- **Export .xlsx** (`Ctrl`/`⌘` + `E`) writes an Excel file with the bold text, table colours and column widths. Connections aren't exported.
 - Copy pastes into docs and chat as a table; paste accepts tab-separated text from spreadsheets.
 
 ## Keyboard
@@ -43,24 +55,9 @@ Zoom with − / +, `Ctrl`/`⌘` + `=` / `-` / `0`, `Ctrl`/`⌘` + scroll, or pin
 | `Esc` | Cancels the edit, or cancels Connect |
 | Arrows, `Shift` + arrows | Move, extend the selection |
 | `Delete` / `Backspace` | Clears the selected cells |
+| `Ctrl`/`⌘` + `T` | Make table |
+| `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
 | `Ctrl`/`⌘` + `Z`, `Shift`+`Z` or `Y` | Undo, redo |
-| `Ctrl`/`⌘` + `L` | Connect the selected cell to the next one you click |
-
-## Install
-
-Download from the [latest release](https://github.com/gmiddleton/db-napkin/releases/latest), under **Assets**.
-
-**Debian / Ubuntu**
-
-```bash
-sudo apt install ./db-napkin_2.0.0_amd64.deb
-```
-
-DB Napkin then appears in your app launcher (or run `db-napkin`, optionally with a `.napkin` file). Installing it removes the old Electron-based `napkin` package if you have it.
-
-**macOS**
-
-Open `DB-Napkin-2.0.0.dmg` and drag DB Napkin to Applications. It runs on Apple Silicon and Intel Macs. The app isn't signed with an Apple Developer ID, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ## Build it yourself
 
@@ -94,14 +91,16 @@ macOS disk image (on a Mac, with the Xcode command line tools):
 ./scripts/build-mac.sh
 ```
 
-To publish a release for both, bump `version` in `Cargo.toml`, push, then on GitHub go to **Actions → Build → Run workflow**.
+GitHub Actions builds both packages for every push and pull request. To publish a release, bump `version` in `Cargo.toml` and push to `main`.
 
 ## How it's built
 
 Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 MB, drawn on the GPU, with no web engine. Excel export uses [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter).
 
-- `src/sheet.rs`: cells, bold, tables and lines (no UI)
+- `src/sheet.rs`: cells, bold, tables and connections (no UI)
 - `src/app.rs`: the window, grid, toolbar and keyboard
+- `src/editor.rs`: typing inside a cell
 - `src/doc.rs`: `.napkin` files, autosave session and settings
 - `src/export.rs`: Excel export
 - `assets/`: IBM Plex fonts (SIL Open Font License) and the icon
+- `docs/`: README images and an example napkin
