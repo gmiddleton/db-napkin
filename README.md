@@ -26,9 +26,9 @@ Every build is also available from the [Actions tab](https://github.com/gmiddlet
 
 1. Type the table's column names across a row, and a row or two of example data underneath if you like. A name in the cell above makes a good table title.
 2. Select the cells and press **Make table** (`Ctrl`/`⌘` + `T`). With one cell selected, it uses the filled block around it. The first row becomes the coloured header; pick another colour from the swatches.
-3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
+3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. Connect from the foreign key to the key it references. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
 4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
-5. To move a table, drag it by its outer border (the cursor turns into a hand). Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
+5. To move a table, drag it by its outer border (the cursor turns into a hand), or hold `Alt` (`⌥` on a Mac) and drag it from anywhere inside. Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
 
 ![Connecting fact_sales.store_key to dim_store.store_key: a dashed preview line runs between the two column headers](docs/connecting.png)
 
@@ -44,6 +44,39 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   - A napkin you haven't saved yet is kept anyway, and DB Napkin reopens it next time you start it.
   - With autosave off, DB Napkin asks before discarding unsaved changes.
 - **Export .xlsx** (`Ctrl`/`⌘` + `E`) writes an Excel file with the bold text, table colours and column widths. Connections aren't exported.
+- **Copy Mermaid** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/syntax/entityRelationshipDiagram.html) ER diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. Each table is named after its title, column types are guessed from the example rows (`int`, `decimal`, `date`, `boolean`, otherwise `string`), and a connection marks the column you connected from as `FK` and the one you connected to as `PK`. The example above comes out as:
+
+  ```mermaid
+  erDiagram
+      dim_date {
+          int date_key PK
+          date date
+      }
+      dim_customer {
+          int customer_key PK
+          string name
+      }
+      dim_product {
+          int product_key PK
+          string name
+      }
+      dim_store {
+          int store_key PK
+          string city
+      }
+      fact_sales {
+          int sale_id
+          int date_key FK
+          int customer_key FK
+          int product_key FK
+          int store_key FK
+          decimal amount
+      }
+      dim_date ||--o{ fact_sales : "date_key"
+      dim_customer ||--o{ fact_sales : "customer_key"
+      dim_product ||--o{ fact_sales : "product_key"
+      dim_store ||--o{ fact_sales : "store_key"
+  ```
 - Copy pastes into docs and chat as a table; paste accepts tab-separated text from spreadsheets.
 
 ## Keyboard
@@ -59,6 +92,8 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
 | `Ctrl`/`⌘` + `T` | Make table |
 | `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
 | `Alt`/`⌥` + arrows | Move the selected table one cell |
+| `Alt`/`⌥` + drag | Move a table from anywhere inside it |
+| `Ctrl`/`⌘` + `Shift` + `M` | Copy the tables and connections as a Mermaid diagram |
 | `Ctrl`/`⌘` + `Z`, `Shift`+`Z` or `Y` | Undo, redo |
 
 ## Build it yourself
@@ -104,5 +139,6 @@ Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 M
 - `src/editor.rs`: typing inside a cell
 - `src/doc.rs`: `.napkin` files, autosave session and settings
 - `src/export.rs`: Excel export
+- `src/mermaid.rs`: Copy Mermaid
 - `assets/`: IBM Plex fonts (SIL Open Font License) and the icon
 - `docs/`: README images and an example napkin

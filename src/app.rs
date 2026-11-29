@@ -12,6 +12,7 @@ use crate::editor::LineEdit;
 
 use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
+use crate::mermaid::to_mermaid;
 use crate::sheet::{cell_name, col_name, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 
 // Sizes at 100% zoom, in points.
@@ -1050,6 +1051,22 @@ impl NapkinApp {
         }
     }
 
+    /// Copies the tables and connections as a Mermaid ER diagram.
+    fn copy_mermaid(&mut self, ctx: &egui::Context) {
+        self.commit_edit();
+        let (text, tables, links) = to_mermaid(&self.sheet);
+        if tables == 0 {
+            self.flash(ctx, "There are no tables to copy yet. Make one with Make table first.");
+            return;
+        }
+        ctx.copy_text(text);
+        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+        self.flash(
+            ctx,
+            format!("Copied {} and {} as a Mermaid diagram.", plural(tables, "table"), plural(links, "connection")),
+        );
+    }
+
     // ---------- Keyboard ----------
 
     /// Keys while the grid has focus (not editing). Returns true if handled.
@@ -1075,6 +1092,7 @@ impl NapkinApp {
                 }
                 Key::L => self.connect(ctx),
                 Key::T => self.make_table(ctx),
+                Key::M if m.shift => self.copy_mermaid(ctx),
                 _ => return false,
             }
             return true;
@@ -1295,20 +1313,36 @@ impl NapkinApp {
 
             // ----- Pointer -----
             let resp = ui.interact(clip, grid_id, Sense::click_and_drag());
-            let (pointer, pressed, down, shift) = ui.input(|i| {
-                // Take Shift from the click itself: the key can be released
-                // again before the frame that handles the click.
-                let shift_click = i.events.iter().any(|e| {
-                    matches!(e, Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if modifiers.shift)
-                });
-                (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_down(), shift_click || i.modifiers.shift)
+            let (pointer, pressed, down, shift, alt) = ui.input(|i| {
+                // Take Shift and Alt from the click itself: the key can be
+                // released again before the frame that handles the click.
+                let click_mod = |m: fn(&Modifiers) -> bool| {
+                    i.events.iter().any(|e| {
+                        matches!(e, Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if m(modifiers))
+                    })
+                };
+                (
+                    i.pointer.interact_pos(),
+                    i.pointer.primary_pressed(),
+                    i.pointer.primary_down(),
+                    click_mod(|m| m.shift) || i.modifiers.shift,
+                    click_mod(|m| m.alt) || i.modifiers.alt,
+                )
             });
 
-            let on_table_edge = |app: &Self, pos: Pos2| {
-                app.connect_from.is_none() && matches!(app.hit(pos, origin, clip, &xs), Hit::Cell(_)) && app.table_edge_at(pos, origin, &xs).is_some()
+            // A table can be picked up by its border, or anywhere (including
+            // its name) while Alt/Option is held.
+            let table_grip = |app: &Self, pos: Pos2| -> Option<usize> {
+                if app.connect_from.is_some() {
+                    return None;
+                }
+                let Hit::Cell(cell) = app.hit(pos, origin, clip, &xs) else { return None };
+                app.table_edge_at(pos, origin, &xs).or_else(|| {
+                    alt.then(|| (0..app.sheet.tables.len()).rev().find(|&i| app.sheet.table_block(i).contains(cell))).flatten()
+                })
             };
             if let Some(pos) = pointer.filter(|_| resp.hovered() && self.drag.is_none()) {
-                if on_table_edge(self, pos) {
+                if table_grip(self, pos).is_some() {
                     ui.ctx().set_cursor_icon(CursorIcon::Grab);
                 } else {
                 match self.hit(pos, origin, clip, &xs) {
@@ -1344,8 +1378,7 @@ impl NapkinApp {
                         if let Hit::Cell(clicked) = hit {
                             self.connect_to(ui.ctx(), from, clicked);
                         }
-                    } else if let (true, Hit::Cell(p)) = (on_table_edge(self, pos), &hit) {
-                        let index = self.table_edge_at(pos, origin, &xs).unwrap();
+                    } else if let (Some(index), Hit::Cell(p)) = (table_grip(self, pos), &hit) {
                         self.drag = Some(Drag::Table { index, start: *p, offset: (0, 0) });
                     } else {
                     match hit {
@@ -1877,6 +1910,16 @@ impl NapkinApp {
                 .min_size(Vec2::new(0.0, 28.0));
             if ui.add(export).on_hover_text(format!("Export to an Excel file ({m} E)")).clicked() {
                 self.export(ui.ctx());
+                acted = true;
+            }
+            if ui
+                .button("Copy Mermaid")
+                .on_hover_text(format!(
+                    "Copy the tables and connections as a Mermaid ER diagram, to paste into GitHub, GitLab, Notion or docs ({m} Shift M)"
+                ))
+                .clicked()
+            {
+                self.copy_mermaid(ui.ctx());
                 acted = true;
             }
         });

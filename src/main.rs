@@ -5,6 +5,7 @@ mod app;
 mod doc;
 mod editor;
 mod export;
+mod mermaid;
 mod sheet;
 
 use std::path::PathBuf;
