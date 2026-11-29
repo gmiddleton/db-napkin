@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=DB Napkin
+GenericName=Database sketchpad
+Comment=Sketch database tables and the links between them
+Exec=db-napkin %f
+Icon=db-napkin
+Terminal=false
+Categories=Development;Database;Office;
+Keywords=database;schema;table;erd;sketch;spreadsheet;
+MimeType=application/x-db-napkin;
+StartupWMClass=db-napkin

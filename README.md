@@ -1,14 +1,37 @@
-# Napkin
+# DB Napkin
 
-A bare-bones spreadsheet for sketching database tables in meetings. It does three things:
+A quick, native scratchpad for sketching database designs, the digital version of drawing tables on a napkin during a meeting.
 
-- **Zoom**: − / + buttons, `Ctrl`/`⌘` + `=` / `-` / `0`, or `Ctrl`/`⌘` + scroll (pinch on a Mac trackpad).
-- **Bold**: the **B** button or `Ctrl`/`⌘` + `B`.
-- **Make table**: select cells and click **Make table**. The first row becomes the header. With one cell selected, the filled block around it is used.
+Type column names into a grid, turn them into tables, and draw lines between related columns (a foreign key to the column it references). There are no schemas to declare, no diagram layout to fight, no forms. It opens instantly, and your sketch is saved as you go.
 
-Plus the basics you'd expect: undo/redo, copy/paste (pastes cleanly into docs and chat), drag column edges to resize, **Clear sheet**, and **Export .xlsx** (`Ctrl`/`⌘` + `E`), which keeps the bold, table colours and column widths.
+```
+ users                         orders
+┌──────────┬─────────┐        ┌──────────┬─────────┐
+│ column   │ type    │        │ column   │ type    │
+├──────────┼─────────┤        ├──────────┼─────────┤
+│ id       │ bigint  │◀──┐    │ id       │ bigint  │
+│ email    │ text    │   └────│ user_id  │ bigint  │
+└──────────┴─────────┘        └──────────┴─────────┘
+```
 
-Nothing is saved automatically. Closing the window throws the sheet away. Export first if you want to keep it.
+## Sketching a table
+
+1. Type a table name, then the column names and types underneath, one row per column. Use any layout you like, such as `column | type | notes`.
+2. Select the cells and click **Make table** (with one cell selected, it uses the filled block around it). The first row becomes a coloured header row; pick a different colour from the swatches.
+3. To link two columns, select one, click **Connect** (`Ctrl`/`⌘` + `L`) and click the other. The line is routed around the tables. **Remove links** deletes the lines attached to the selected cells.
+4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as the table name or the primary key.
+
+Zoom with − / +, `Ctrl`/`⌘` + `=` / `-` / `0`, `Ctrl`/`⌘` + scroll, or pinch on a trackpad. Drag a column header's edge to widen it.
+
+## Saving
+
+- **New**, **Open…** and **Save** (`Ctrl`/`⌘` + `N` / `O` / `S`; **Save as** is `Shift` + `Ctrl`/`⌘` + `S`). Sketches are `.napkin` files: readable JSON, so they diff well in Git.
+- **Autosave** is on by default (toggle it in the status bar):
+  - Once a napkin has a file, changes are written to it about a second after you stop typing.
+  - A napkin you haven't saved yet is kept anyway, and DB Napkin reopens it next time you start it.
+  - With autosave off, DB Napkin asks before discarding unsaved changes.
+- **Export .xlsx** (`Ctrl`/`⌘` + `E`) writes an Excel file with the bold text, table colours and column widths. Lines between cells aren't exported.
+- Copy pastes into docs and chat as a table; paste accepts tab-separated text from spreadsheets.
 
 ## Keyboard
 
@@ -16,83 +39,57 @@ Nothing is saved automatically. Closing the window throws the sheet away. Export
 | --- | --- |
 | Any character | Starts typing into the cell |
 | `F2` / double-click | Edits the cell's current text |
-| `Enter` / `Tab` | Commits and moves down / right |
-| `Esc` | Cancels the edit |
+| `Enter` / `Tab` | Commits and moves down / right (`Shift` goes back) |
+| `Esc` | Cancels the edit, or cancels Connect |
 | Arrows, `Shift` + arrows | Move, extend the selection |
 | `Delete` / `Backspace` | Clears the selected cells |
 | `Ctrl`/`⌘` + `Z`, `Shift`+`Z` or `Y` | Undo, redo |
+| `Ctrl`/`⌘` + `L` | Connect the selected cell to the next one you click |
 
 ## Install
 
-Download from the [latest release](https://github.com/gmiddleton/napkin/releases/latest), under **Assets**. Built files aren't kept in the repo itself.
+Download from the [latest release](https://github.com/gmiddleton/db-napkin/releases/latest), under **Assets**.
 
-**Debian**
+**Debian / Ubuntu**
 
 ```bash
-sudo apt install ./napkin_1.0.1_amd64.deb
+sudo apt install ./db-napkin_2.0.0_amd64.deb
 ```
 
-Napkin then appears in your app launcher.
-
-On Ubuntu 23.10 or later, and distributions based on it, the package adds an AppArmor profile so Napkin's sandbox can start. If Napkin still closes straight away, run it from a terminal (`napkin`) to see why. As a fallback, this makes it use the setuid sandbox helper instead:
-
-```bash
-sudo chmod 4755 /opt/Napkin/chrome-sandbox
-``` You can also run `Napkin-1.0.1.AppImage` directly with no install: `chmod +x` it first.
+DB Napkin then appears in your app launcher (or run `db-napkin`, optionally with a `.napkin` file). Installing it removes the old Electron-based `napkin` package if you have it.
 
 **macOS**
 
-Open the `.dmg` (`-arm64` for Apple Silicon, the other one for Intel) and drag Napkin to Applications. The app isn't signed with an Apple Developer ID, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**. Or clear the download flag once:
+Open `DB-Napkin-2.0.0.dmg` and drag DB Napkin to Applications. It runs on Apple Silicon and Intel Macs. The app isn't signed with an Apple Developer ID, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+## Build it yourself
+
+Needs [Rust](https://rustup.rs).
 
 ```bash
-xattr -cr /Applications/Napkin.app
+cargo run --release
 ```
 
-## Build the .deb yourself
-
-On Debian, from a clone of this repo. It needs Node.js 18 or newer: on Debian 12, `sudo apt install nodejs npm`.
+Debian/Ubuntu package (add `--install` to install it straight away):
 
 ```bash
 ./scripts/build-deb.sh
 ```
 
-That builds `dist/napkin_1.0.1_amd64.deb` and prints the install command. To build and install in one go:
+macOS disk image (on a Mac, with the Xcode command line tools):
 
 ```bash
-./scripts/build-deb.sh --install
+./scripts/build-mac.sh
 ```
 
-## Other builds
+To publish a release for both, bump `version` in `Cargo.toml`, push, then on GitHub go to **Actions → Build → Run workflow**.
 
-Needs Node.js 18 or newer.
+## How it's built
 
-```bash
-npm ci
-```
+Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 MB, drawn on the GPU, with no web engine. Excel export uses [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter).
 
-```bash
-npm start
-```
-
-Packages go to `dist/`:
-
-```bash
-npm run dist:linux
-```
-
-```bash
-npm run dist:mac
-```
-
-The Mac build has to run on a Mac. To build both without one, push a version tag and GitHub Actions builds everything and attaches it to a release:
-
-```bash
-git tag v1.0.1 && git push --tags
-```
-
-## Layout
-
-- `src/index.html`, `src/styles.css`, `src/renderer.js`: the sheet itself.
-- `src/main.js`: window, menus, the save dialog.
-- `src/xlsx.js`: Excel export ([ExcelJS](https://github.com/exceljs/exceljs)).
-- `src/fonts/`: IBM Plex, bundled so it works offline (SIL Open Font License).
+- `src/sheet.rs`: cells, bold, tables and lines (no UI)
+- `src/app.rs`: the window, grid, toolbar and keyboard
+- `src/doc.rs`: `.napkin` files, autosave session and settings
+- `src/export.rs`: Excel export
+- `assets/`: IBM Plex fonts (SIL Open Font License) and the icon

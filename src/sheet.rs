@@ -1,0 +1,349 @@
+//! The sheet's contents: cell text, bold cells and tables. No UI here.
+
+use std::collections::{HashMap, HashSet};
+
+pub const ROWS: usize = 200;
+pub const COLS: usize = 26;
+
+/// (row, column), both zero-based.
+pub type Pos = (usize, usize);
+
+/// Header colours for tables, cycled as tables are made.
+pub const TABLE_COLORS: [[u8; 3]; 5] = [
+    [0x1f, 0x7a, 0x6d], // teal
+    [0x2f, 0x5f, 0xb3], // blue
+    [0xb0, 0x65, 0x0f], // amber
+    [0x8a, 0x3f, 0x7a], // plum
+    [0x56, 0x60, 0x6b], // slate
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub r1: usize,
+    pub c1: usize,
+    pub r2: usize,
+    pub c2: usize,
+}
+
+impl Rect {
+    pub fn from_corners(a: Pos, b: Pos) -> Self {
+        Rect { r1: a.0.min(b.0), c1: a.1.min(b.1), r2: a.0.max(b.0), c2: a.1.max(b.1) }
+    }
+    pub fn contains(&self, (r, c): Pos) -> bool {
+        r >= self.r1 && r <= self.r2 && c >= self.c1 && c <= self.c2
+    }
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.r1 <= o.r2 && o.r1 <= self.r2 && self.c1 <= o.c2 && o.c1 <= self.c2
+    }
+    pub fn is_single(&self) -> bool {
+        self.r1 == self.r2 && self.c1 == self.c2
+    }
+    pub fn rows(&self) -> usize {
+        self.r2 - self.r1 + 1
+    }
+    pub fn cols(&self) -> usize {
+        self.c2 - self.c1 + 1
+    }
+    pub fn positions(&self) -> impl Iterator<Item = Pos> + '_ {
+        (self.r1..=self.r2).flat_map(move |r| (self.c1..=self.c2).map(move |c| (r, c)))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub rect: Rect,
+    /// Index into [`TABLE_COLORS`].
+    pub color: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sheet {
+    pub cells: HashMap<Pos, String>,
+    pub bold: HashSet<Pos>,
+    pub tables: Vec<Table>,
+    /// Lines between two cells, e.g. a foreign key to the column it references.
+    pub links: Vec<(Pos, Pos)>,
+    pub next_color: usize,
+}
+
+impl Sheet {
+    pub fn get(&self, p: Pos) -> &str {
+        self.cells.get(&p).map(String::as_str).unwrap_or("")
+    }
+
+    pub fn set(&mut self, p: Pos, value: &str) {
+        if value.is_empty() {
+            self.cells.remove(&p);
+        } else {
+            self.cells.insert(p, value.to_string());
+        }
+    }
+
+    pub fn is_bold(&self, p: Pos) -> bool {
+        self.bold.contains(&p)
+    }
+
+    pub fn table_index_at(&self, p: Pos) -> Option<usize> {
+        self.tables.iter().rposition(|t| t.rect.contains(p))
+    }
+
+    pub fn table_at(&self, p: Pos) -> Option<&Table> {
+        self.table_index_at(p).map(|i| &self.tables[i])
+    }
+
+    /// True for the first row of a table, which is drawn as its header.
+    pub fn is_header(&self, p: Pos) -> bool {
+        self.table_at(p).is_some_and(|t| t.rect.r1 == p.0)
+    }
+
+    pub fn all_bold(&self, r: &Rect) -> bool {
+        r.positions().all(|p| self.bold.contains(&p))
+    }
+
+    pub fn set_bold(&mut self, r: &Rect, on: bool) {
+        for p in r.positions() {
+            if on {
+                self.bold.insert(p);
+            } else {
+                self.bold.remove(&p);
+            }
+        }
+    }
+
+    pub fn has_text(&self, r: &Rect) -> bool {
+        r.positions().any(|p| self.cells.contains_key(&p))
+    }
+
+    pub fn clear_text(&mut self, r: &Rect) {
+        for p in r.positions() {
+            self.cells.remove(&p);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty() && self.bold.is_empty() && self.tables.is_empty() && self.links.is_empty()
+    }
+
+    fn any_text_in(&self, r1: isize, r2: isize, c1: isize, c2: isize) -> bool {
+        let r1 = r1.max(0) as usize;
+        let c1 = c1.max(0) as usize;
+        let r2 = (r2.max(-1) as isize).min(ROWS as isize - 1);
+        let c2 = (c2.max(-1) as isize).min(COLS as isize - 1);
+        if r2 < r1 as isize || c2 < c1 as isize {
+            return false;
+        }
+        let (r2, c2) = (r2 as usize, c2 as usize);
+        (r1..=r2).any(|r| (c1..=c2).any(|c| self.cells.contains_key(&(r, c))))
+    }
+
+    /// The block of filled cells around `p`, like a spreadsheet's "current region".
+    pub fn current_region(&self, p: Pos) -> Rect {
+        let mut b = Rect { r1: p.0, c1: p.1, r2: p.0, c2: p.1 };
+        loop {
+            let (r1, c1, r2, c2) = (b.r1 as isize, b.c1 as isize, b.r2 as isize, b.c2 as isize);
+            let mut grew = false;
+            if b.r1 > 0 && self.any_text_in(r1 - 1, r1 - 1, c1 - 1, c2 + 1) {
+                b.r1 -= 1;
+                grew = true;
+            }
+            if b.r2 < ROWS - 1 && self.any_text_in(r2 + 1, r2 + 1, c1 - 1, c2 + 1) {
+                b.r2 += 1;
+                grew = true;
+            }
+            if b.c1 > 0 && self.any_text_in(r1 - 1, r2 + 1, c1 - 1, c1 - 1) {
+                b.c1 -= 1;
+                grew = true;
+            }
+            if b.c2 < COLS - 1 && self.any_text_in(r1 - 1, r2 + 1, c2 + 1, c2 + 1) {
+                b.c2 += 1;
+                grew = true;
+            }
+            if !grew {
+                return b;
+            }
+        }
+    }
+
+    /// Turns `r` into a table, replacing any table it overlaps.
+    pub fn make_table(&mut self, r: Rect) {
+        self.tables.retain(|t| !t.rect.intersects(&r));
+        self.tables.push(Table { rect: r, color: self.next_color % TABLE_COLORS.len() });
+        self.next_color += 1;
+    }
+
+    /// Removes the table under `p`. Returns false if there was none.
+    pub fn remove_table_at(&mut self, p: Pos) -> bool {
+        match self.table_index_at(p) {
+            Some(i) => {
+                self.tables.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Adds a line between two cells. Returns false for a cell linked to
+    /// itself or a pair that is already linked (either way round).
+    pub fn add_link(&mut self, a: Pos, b: Pos) -> bool {
+        if a == b || self.links.iter().any(|&(x, y)| (x == a && y == b) || (x == b && y == a)) {
+            return false;
+        }
+        self.links.push((a, b));
+        true
+    }
+
+    pub fn has_links_in(&self, r: &Rect) -> bool {
+        self.links.iter().any(|(a, b)| r.contains(*a) || r.contains(*b))
+    }
+
+    /// Removes every line that starts or ends inside `r`.
+    pub fn remove_links_in(&mut self, r: &Rect) {
+        self.links.retain(|(a, b)| !r.contains(*a) && !r.contains(*b));
+    }
+
+    pub fn to_tsv(&self, r: &Rect) -> String {
+        (r.r1..=r.r2)
+            .map(|row| (r.c1..=r.c2).map(|c| self.get((row, c))).collect::<Vec<_>>().join("\t"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// An HTML table of the range, for pasting into documents and chat.
+    pub fn to_html(&self, r: &Rect) -> String {
+        let mut s = String::from("<table border=\"1\" cellpadding=\"4\" style=\"border-collapse:collapse\">");
+        for row in r.r1..=r.r2 {
+            s.push_str("<tr>");
+            for c in r.c1..=r.c2 {
+                let p = (row, c);
+                let bold = self.is_bold(p) || self.is_header(p);
+                s.push_str("<td>");
+                if bold {
+                    s.push_str("<b>");
+                }
+                s.push_str(&escape_html(self.get(p)));
+                if bold {
+                    s.push_str("</b>");
+                }
+                s.push_str("</td>");
+            }
+            s.push_str("</tr>");
+        }
+        s.push_str("</table>");
+        s
+    }
+
+    /// Writes tab-separated text with its top-left corner at `at`.
+    /// Returns the range written, clipped to the sheet.
+    pub fn paste_tsv(&mut self, at: Pos, text: &str) -> Option<Rect> {
+        let text = text.replace('\r', "");
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        if lines.len() > 1 && lines.last() == Some(&"") {
+            lines.pop();
+        }
+        if lines.is_empty() || (lines.len() == 1 && lines[0].is_empty()) {
+            return None;
+        }
+        let mut max_c = 0;
+        let mut max_r = 0;
+        for (i, line) in lines.iter().enumerate() {
+            let r = at.0 + i;
+            if r >= ROWS {
+                break;
+            }
+            max_r = i;
+            for (j, value) in line.split('\t').enumerate() {
+                let c = at.1 + j;
+                if c >= COLS {
+                    break;
+                }
+                self.set((r, c), value);
+                max_c = max_c.max(j);
+            }
+        }
+        Some(Rect { r1: at.0, c1: at.1, r2: at.0 + max_r, c2: (at.1 + max_c).min(COLS - 1) })
+    }
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub fn col_name(c: usize) -> String {
+    ((b'A' + c as u8) as char).to_string()
+}
+
+pub fn cell_name((r, c): Pos) -> String {
+    format!("{}{}", col_name(c), r + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet_with(cells: &[(Pos, &str)]) -> Sheet {
+        let mut s = Sheet::default();
+        for (p, v) in cells {
+            s.set(*p, v);
+        }
+        s
+    }
+
+    #[test]
+    fn current_region_finds_the_filled_block() {
+        let s = sheet_with(&[((1, 1), "users"), ((2, 1), "id"), ((2, 2), "email"), ((3, 1), "bigint")]);
+        assert_eq!(s.current_region((2, 2)), Rect { r1: 1, c1: 1, r2: 3, c2: 2 });
+        // An empty cell next to the block still finds it.
+        assert_eq!(s.current_region((4, 2)), Rect { r1: 1, c1: 1, r2: 4, c2: 2 });
+        // A lone empty cell stays a single cell.
+        assert!(s.current_region((50, 20)).is_single());
+    }
+
+    #[test]
+    fn new_table_replaces_overlapping_ones_and_cycles_colours() {
+        let mut s = Sheet::default();
+        s.make_table(Rect { r1: 0, c1: 0, r2: 2, c2: 2 });
+        s.make_table(Rect { r1: 5, c1: 5, r2: 6, c2: 6 });
+        s.make_table(Rect { r1: 1, c1: 1, r2: 3, c2: 3 });
+        assert_eq!(s.tables.len(), 2);
+        assert_eq!(s.tables.iter().map(|t| t.color).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(s.is_header((1, 2)));
+        assert!(!s.is_header((2, 2)));
+    }
+
+    #[test]
+    fn links_are_unique_and_removed_by_either_end() {
+        let mut s = Sheet::default();
+        assert!(s.add_link((0, 1), (9, 2)));
+        assert!(!s.add_link((9, 2), (0, 1)));
+        assert!(!s.add_link((3, 3), (3, 3)));
+        assert!(s.add_link((0, 1), (4, 4)));
+        assert!(s.has_links_in(&Rect { r1: 9, c1: 2, r2: 9, c2: 2 }));
+        s.remove_links_in(&Rect { r1: 9, c1: 2, r2: 9, c2: 2 });
+        assert_eq!(s.links, vec![((0, 1), (4, 4))]);
+    }
+
+    #[test]
+    fn paste_round_trips_tsv() {
+        let mut s = Sheet::default();
+        let r = s.paste_tsv((3, 2), "id\temail\r\n1\ta@b.c\n").unwrap();
+        assert_eq!(r, Rect { r1: 3, c1: 2, r2: 4, c2: 3 });
+        assert_eq!(s.to_tsv(&r), "id\temail\n1\ta@b.c");
+    }
+
+    #[test]
+    fn paste_is_clipped_to_the_sheet() {
+        let mut s = Sheet::default();
+        let r = s.paste_tsv((ROWS - 1, COLS - 1), "a\tb\nc\td").unwrap();
+        assert_eq!(r, Rect { r1: ROWS - 1, c1: COLS - 1, r2: ROWS - 1, c2: COLS - 1 });
+        assert_eq!(s.get((ROWS - 1, COLS - 1)), "a");
+    }
+
+    #[test]
+    fn html_marks_bold_and_header_cells() {
+        let mut s = sheet_with(&[((0, 0), "a<b"), ((1, 0), "x")]);
+        s.make_table(Rect { r1: 0, c1: 0, r2: 1, c2: 0 });
+        let html = s.to_html(&Rect { r1: 0, c1: 0, r2: 1, c2: 0 });
+        assert!(html.contains("<td><b>a&lt;b</b></td>"));
+        assert!(html.contains("<td>x</td>"));
+    }
+}

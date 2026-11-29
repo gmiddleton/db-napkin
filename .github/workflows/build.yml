@@ -1,8 +1,7 @@
 name: Build
 
-# Runs when you push a version tag (git tag v1.0.1 && git push --tags),
-# or from the Actions tab: Build → Run workflow. A run started by hand
-# releases the version in package.json and creates its tag (v1.0.0 etc).
+# Runs from the Actions tab (Build → Run workflow), which releases the
+# version in Cargo.toml and creates its tag, or when a version tag is pushed.
 on:
   push:
     tags: ['v*']
@@ -14,36 +13,31 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    # Built on Debian 12 so the package runs on Debian 12+ and Ubuntu 23.04+.
+    container: debian:12
     steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential curl ca-certificates git binutils
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run dist:linux
+      - run: cargo test --release --locked
+      - run: ./scripts/build-deb.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: napkin-linux
-          path: |
-            dist/*.deb
-            dist/*.AppImage
+          name: db-napkin-linux
+          path: dist/*.deb
 
   mac:
     runs-on: macos-latest
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run dist:mac
+      - run: ./scripts/build-mac.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: napkin-mac
+          name: db-napkin-mac
           path: dist/*.dmg
 
   release:
@@ -59,9 +53,13 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then TAG="$GITHUB_REF_NAME"; else TAG="v$(node -p "require('./package.json').version")"; fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          fi
           gh release create "$TAG" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Napkin $TAG" \
-            --notes "Debian: napkin_*_amd64.deb · Mac (Apple Silicon): *-arm64.dmg · Mac (Intel): Napkin-*.dmg without arm64"
+            --title "DB Napkin $TAG" \
+            --notes "Debian/Ubuntu: db-napkin_*.deb (installing it replaces the old Electron 'napkin' package). Mac: DB-Napkin-*.dmg (Apple Silicon and Intel)."

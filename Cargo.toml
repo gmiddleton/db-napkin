@@ -1,0 +1,21 @@
+[package]
+name = "db-napkin"
+version = "2.0.0"
+edition = "2021"
+description = "A quick, native scratchpad for sketching database tables and the links between them."
+license = "MIT"
+publish = false
+
+[dependencies]
+eframe = "=0.31.1"
+rust_xlsxwriter = "0.104"
+rfd = "0.15"
+arboard = { version = "3", features = ["wayland-data-control"] }
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,46 +1,74 @@
 #!/usr/bin/env bash
-# Build a Debian package of Napkin on this machine.
+# Build a Debian package of DB Napkin on this machine.
 #
-#   ./scripts/build-deb.sh            builds dist/napkin_<version>_<arch>.deb
+#   ./scripts/build-deb.sh            builds dist/db-napkin_<version>_<arch>.deb
 #   ./scripts/build-deb.sh --install  builds it, then installs it with apt
 #
-# Needs Node.js 18 or newer (Debian 12: sudo apt install nodejs npm).
+# Needs Rust (https://rustup.rs) and dpkg-deb, which every Debian/Ubuntu has.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 fail() { echo "build-deb: $*" >&2; exit 1; }
 
-command -v node >/dev/null || fail "Node.js is not installed. Run: sudo apt install nodejs npm"
-command -v npm  >/dev/null || fail "npm is not installed. Run: sudo apt install npm"
-major=$(node -p 'process.versions.node.split(".")[0]')
-[ "$major" -ge 18 ] || fail "Node.js 18 or newer is needed; this is $(node -v)."
-command -v ar >/dev/null || fail "'ar' is missing. Run: sudo apt install binutils"
+command -v cargo >/dev/null || fail "Rust is not installed. Install it with: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+command -v dpkg-deb >/dev/null || fail "dpkg-deb is missing; this script needs Debian or Ubuntu."
 
-case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
-  amd64|x86_64)  arch=x64 ;;
-  arm64|aarch64) arch=arm64
-                 # electron-builder only ships its packaging tool for x64.
-                 command -v fpm >/dev/null || fail "On arm64, install fpm first: sudo apt install ruby && sudo gem install fpm"
-                 export USE_SYSTEM_FPM=true ;;
-  *) fail "Unsupported architecture: $(uname -m)" ;;
-esac
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+arch=$(dpkg --print-architecture)
 
-echo "==> Installing build dependencies"
-npm ci --no-audit --no-fund
+echo "==> Building DB Napkin $version ($arch)"
+cargo build --release --locked
+bin=target/release/db-napkin
 
-echo "==> Building the .deb ($arch)"
-npm run bundle
-npx electron-builder --linux deb "--$arch" --publish never
+# The C library version the binary was linked against, so apt refuses to
+# install it on a system too old to run it.
+glibc=$(objdump -T "$bin" 2>/dev/null | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/GLIBC_//' | sort -V | tail -n 1 || true)
+[ -n "$glibc" ] || glibc=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
 
-deb=$(ls -t dist/*.deb | head -n 1)
+# Graphics, keyboard and windowing libraries are loaded at run time, so
+# they are listed here rather than detected.
+depends="libc6 (>= $glibc), libgcc-s1, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrender1, libwayland-client0, libwayland-egl1"
+
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+install -Dm755 "$bin" "$stage/usr/bin/db-napkin"
+install -Dm644 packaging/linux/db-napkin.desktop "$stage/usr/share/applications/db-napkin.desktop"
+install -Dm644 packaging/linux/db-napkin.xml "$stage/usr/share/mime/packages/db-napkin.xml"
+install -Dm644 assets/icon-512.png "$stage/usr/share/icons/hicolor/512x512/apps/db-napkin.png"
+install -Dm644 assets/fonts/OFL.txt "$stage/usr/share/doc/db-napkin/fonts-OFL.txt"
+
+size=$(du -sk "$stage/usr" | cut -f1)
+mkdir -p "$stage/DEBIAN"
+cat > "$stage/DEBIAN/control" <<EOF
+Package: db-napkin
+Version: $version
+Architecture: $arch
+Maintainer: Graham Middleton <5668523+gmiddleton@users.noreply.github.com>
+Installed-Size: $size
+Depends: $depends
+Recommends: xdg-desktop-portal
+Conflicts: napkin
+Replaces: napkin
+Section: devel
+Priority: optional
+Homepage: https://github.com/gmiddleton/db-napkin
+Description: Quick scratchpad for sketching database tables
+ DB Napkin is a fast, minimal grid for sketching database designs in
+ meetings: type column names, turn cells into tables, draw lines between
+ related columns, zoom, and export to Excel.
+EOF
+
+mkdir -p dist
+deb="dist/db-napkin_${version}_${arch}.deb"
+dpkg-deb --root-owner-group --build "$stage" "$deb" >/dev/null
 echo
-echo "Built $deb"
+echo "Built $deb ($(du -h "$deb" | cut -f1))"
 
 if [ "${1:-}" = "--install" ]; then
   echo "==> Installing"
   sudo apt install -y "./$deb"
-  echo "Installed. Napkin is in your app launcher."
+  echo "Installed. DB Napkin is in your app launcher, or run: db-napkin"
 else
   echo "Install it with: sudo apt install ./$deb"
 fi
