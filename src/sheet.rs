@@ -56,6 +56,26 @@ pub struct Table {
     pub color: usize,
 }
 
+/// A line between two cells, e.g. a foreign key and the column it references.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub a: Pos,
+    pub b: Pos,
+    /// Whether the `a` and `b` ends are "many" ends, drawn as a crow's foot.
+    pub many: (bool, bool),
+}
+
+impl Link {
+    pub fn new(a: Pos, b: Pos) -> Self {
+        Link { a, b, many: (false, false) }
+    }
+
+    /// True if this line joins `a` and `b`, either way round.
+    pub fn joins(&self, a: Pos, b: Pos) -> bool {
+        (self.a == a && self.b == b) || (self.a == b && self.b == a)
+    }
+}
+
 /// What Copy takes from the sheet, so that pasting inside Napkin brings the
 /// bold, the table colours and the connections along with the text.
 /// Positions are relative to the top-left corner of the copied range.
@@ -64,8 +84,9 @@ pub struct Clip {
     /// The tab-separated text that went on the system clipboard.
     pub text: String,
     pub bold: Vec<Pos>,
+    pub keys: Vec<Pos>,
     pub tables: Vec<Table>,
-    pub links: Vec<(Pos, Pos)>,
+    pub links: Vec<Link>,
 }
 
 impl Clip {
@@ -81,8 +102,10 @@ pub struct Sheet {
     pub cells: HashMap<Pos, String>,
     pub bold: HashSet<Pos>,
     pub tables: Vec<Table>,
+    /// Header cells of the columns marked as (part of) their table's primary key.
+    pub keys: HashSet<Pos>,
     /// Lines between two cells, e.g. a foreign key to the column it references.
-    pub links: Vec<(Pos, Pos)>,
+    pub links: Vec<Link>,
     pub next_color: usize,
 }
 
@@ -130,6 +153,81 @@ impl Sheet {
         self.table_at(p).is_some_and(|t| t.rect.r1 == p.0)
     }
 
+    /// True for a column header marked as a primary key.
+    pub fn is_key(&self, p: Pos) -> bool {
+        self.keys.contains(&p) && self.is_header(p)
+    }
+
+    /// The header cells of the table columns that `r` touches.
+    pub fn headers_in(&self, r: &Rect) -> Vec<Pos> {
+        let mut out = Vec::new();
+        for t in self.tables.iter().filter(|t| t.rect.intersects(r)) {
+            out.extend((t.rect.c1.max(r.c1)..=t.rect.c2.min(r.c2)).map(|c| (t.rect.r1, c)));
+        }
+        out
+    }
+
+    /// Marks or unmarks column headers as primary keys.
+    pub fn set_keys(&mut self, headers: &[Pos], on: bool) {
+        for &p in headers {
+            if on && self.is_header(p) {
+                self.keys.insert(p);
+            } else {
+                self.keys.remove(&p);
+            }
+        }
+    }
+
+    /// Drops key marks that are no longer on a column header.
+    fn prune_keys(&mut self) {
+        let stale: Vec<Pos> = self.keys.iter().copied().filter(|&p| !self.is_header(p)).collect();
+        for p in stale {
+            self.keys.remove(&p);
+        }
+    }
+
+    /// The line ends attached to the columns that `r` touches, as
+    /// (line number, true for its `b` end).
+    pub fn link_ends_in(&self, r: &Rect) -> Vec<(usize, bool)> {
+        let mut out = Vec::new();
+        for (i, l) in self.links.iter().enumerate() {
+            if self.column_rect(l.a).intersects(r) {
+                out.push((i, false));
+            }
+            if self.column_rect(l.b).intersects(r) {
+                out.push((i, true));
+            }
+        }
+        out
+    }
+
+    pub fn is_many(&self, (i, b_end): (usize, bool)) -> bool {
+        let m = self.links[i].many;
+        if b_end { m.1 } else { m.0 }
+    }
+
+    pub fn set_many(&mut self, ends: &[(usize, bool)], on: bool) {
+        for &(i, b_end) in ends {
+            let m = &mut self.links[i].many;
+            *(if b_end { &mut m.1 } else { &mut m.0 }) = on;
+        }
+    }
+
+    /// Which end of a line is the foreign key and which the column it
+    /// refers to, as (foreign key, referenced). A "many" end is the foreign
+    /// key; otherwise a primary key is what is referred to; otherwise the
+    /// line runs from the column it was drawn from.
+    pub fn link_direction(&self, l: &Link) -> (Pos, Pos) {
+        let header = |p: Pos| self.column_header(p).unwrap_or(p);
+        let (a, b) = (header(l.a), header(l.b));
+        match l.many {
+            (true, false) => (a, b),
+            (false, true) => (b, a),
+            _ if self.is_key(a) && !self.is_key(b) => (b, a),
+            _ => (a, b),
+        }
+    }
+
     pub fn all_bold(&self, r: &Rect) -> bool {
         r.positions().all(|p| self.bold.contains(&p))
     }
@@ -175,7 +273,8 @@ impl Sheet {
         }
         self.clear_text(r);
         self.tables.retain(|t| !gone.contains(&t.rect));
-        self.links.retain(|&(a, b)| !gone.iter().any(|t| t.contains(a) || t.contains(b)));
+        self.links.retain(|l| !gone.iter().any(|t| t.contains(l.a) || t.contains(l.b)));
+        self.prune_keys();
         true
     }
 
@@ -204,10 +303,12 @@ impl Sheet {
         let links = self
             .links
             .iter()
-            .filter(|(a, b)| r.contains(*a) && r.contains(*b))
-            .map(|&(a, b)| (rel(a), rel(b)))
+            .filter(|l| r.contains(l.a) && r.contains(l.b))
+            .map(|l| Link { a: rel(l.a), b: rel(l.b), many: l.many })
             .collect();
-        Clip { text: self.to_tsv(r), bold, tables, links }
+        let mut keys: Vec<Pos> = self.keys.iter().copied().filter(|&p| r.contains(p) && self.is_key(p)).map(rel).collect();
+        keys.sort();
+        Clip { text: self.to_tsv(r), bold, keys, tables, links }
     }
 
     /// Pastes a clip with its top-left corner at `at`. Tables that would
@@ -218,6 +319,7 @@ impl Sheet {
         let to = |(r, c): Pos| (r + at.0, c + at.1);
         for p in area.positions() {
             self.bold.remove(&p);
+            self.keys.remove(&p);
         }
         self.bold.extend(clip.bold.iter().map(|&p| to(p)).filter(|&p| area.contains(p)));
         for t in &clip.tables {
@@ -229,17 +331,19 @@ impl Sheet {
                 self.tables.push(Table { rect, color: t.color });
             }
         }
-        for &(a, b) in &clip.links {
-            let (a, b) = (to(a), to(b));
-            if self.is_header(a) && self.is_header(b) {
-                self.add_link(a, b);
+        for l in &clip.links {
+            let (a, b) = (to(l.a), to(l.b));
+            if self.is_header(a) && self.is_header(b) && self.add_link(a, b) {
+                self.links.last_mut().unwrap().many = l.many;
             }
         }
+        self.keys.extend(clip.keys.iter().map(|&p| to(p)).filter(|&p| area.contains(p)));
+        self.prune_keys();
         Some(area)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty() && self.bold.is_empty() && self.tables.is_empty() && self.links.is_empty()
+        self.cells.is_empty() && self.bold.is_empty() && self.tables.is_empty() && self.links.is_empty() && self.keys.is_empty()
     }
 
     fn any_text_in(&self, r1: isize, r2: isize, c1: isize, c2: isize) -> bool {
@@ -289,6 +393,7 @@ impl Sheet {
         // of TABLE_COLORS stays fixed because saved napkins store the index.
         self.tables.push(Table { rect: r, color: (self.next_color + 1) % TABLE_COLORS.len() });
         self.next_color += 1;
+        self.prune_keys();
     }
 
     /// Removes the table under `p`. Returns false if there was none.
@@ -296,6 +401,7 @@ impl Sheet {
         match self.table_index_at(p) {
             Some(i) => {
                 self.tables.remove(i);
+                self.prune_keys();
                 true
             }
             None => false,
@@ -305,11 +411,167 @@ impl Sheet {
     /// Adds a line between two cells. Returns false for a cell linked to
     /// itself or a pair that is already linked (either way round).
     pub fn add_link(&mut self, a: Pos, b: Pos) -> bool {
-        if a == b || self.links.iter().any(|&(x, y)| (x == a && y == b) || (x == b && y == a)) {
+        if a == b || self.links.iter().any(|l| l.joins(a, b)) {
             return false;
         }
-        self.links.push((a, b));
+        self.links.push(Link::new(a, b));
         true
+    }
+
+    /// Moves what is in every cell that `to` gives a new place: its text,
+    /// bold, key mark and any line ends. Nothing else is touched, so the
+    /// places moved to should be empty or be moving too.
+    fn relocate(&mut self, to: impl Fn(Pos) -> Option<Pos>) {
+        let moved: Vec<(Pos, Pos, String)> =
+            self.cells.iter().filter_map(|(p, v)| to(*p).map(|n| (*p, n, v.clone()))).collect();
+        for (p, _, _) in &moved {
+            self.cells.remove(p);
+        }
+        for (_, n, v) in moved {
+            self.cells.insert(n, v);
+        }
+        for set in [&mut self.bold, &mut self.keys] {
+            let moved: Vec<(Pos, Pos)> = set.iter().filter_map(|p| to(*p).map(|n| (*p, n))).collect();
+            for (p, _) in &moved {
+                set.remove(p);
+            }
+            set.extend(moved.into_iter().map(|(_, n)| n));
+        }
+        for l in &mut self.links {
+            l.a = to(l.a).unwrap_or(l.a);
+            l.b = to(l.b).unwrap_or(l.b);
+        }
+    }
+
+    /// True if nothing is in `strip` that table `i` could not grow over:
+    /// no text, and no other table or table name.
+    fn room_for(&self, i: usize, strip: &Rect) -> bool {
+        !self.cells.keys().any(|p| strip.contains(*p)) && !self.other_table_in(i, strip)
+    }
+
+    fn other_table_in(&self, i: usize, r: &Rect) -> bool {
+        (0..self.tables.len()).any(|j| j != i && self.table_block(j).intersects(r))
+    }
+
+    /// Typing next to a table extends it: if `p` is just right of a table
+    /// or just below it, the table grows by that column or row. Returns
+    /// true if a table grew.
+    pub fn grow_table_to(&mut self, p: Pos) -> bool {
+        if self.table_at(p).is_some() {
+            return false;
+        }
+        for i in 0..self.tables.len() {
+            let t = self.tables[i].rect;
+            let grown = if p.1 == t.c2 + 1 && p.0 >= t.r1 && p.0 <= t.r2 {
+                Rect { c2: p.1, ..t }
+            } else if p.0 == t.r2 + 1 && p.1 >= t.c1 && p.1 <= t.c2 {
+                Rect { r2: p.0, ..t }
+            } else {
+                continue;
+            };
+            if !self.other_table_in(i, &grown) {
+                self.tables[i].rect = grown;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Inserts `n` empty columns into table `i` in front of sheet column
+    /// `at`; the columns from there on move right and the table widens.
+    pub fn insert_table_cols(&mut self, i: usize, at: usize, n: usize) -> Result<(), &'static str> {
+        let t = self.tables[i].rect;
+        if t.c2 + n >= COLS {
+            return Err("There is no room: the table would go off the edge of the sheet.");
+        }
+        if !self.room_for(i, &Rect { c1: t.c2 + 1, c2: t.c2 + n, ..t }) {
+            return Err("Something is in the way to the right of the table. Move it or the table first.");
+        }
+        let at = at.clamp(t.c1, t.c2 + 1);
+        self.relocate(|(r, c)| (t.contains((r, c)) && c >= at).then_some((r, c + n)));
+        self.tables[i].rect.c2 += n;
+        Ok(())
+    }
+
+    /// Inserts `n` empty rows into table `i` above sheet row `at`; the rows
+    /// from there on move down and the table gets longer. The header row
+    /// stays on top, so the earliest place is just under it.
+    pub fn insert_table_rows(&mut self, i: usize, at: usize, n: usize) -> Result<(), &'static str> {
+        let t = self.tables[i].rect;
+        if t.r2 + n >= ROWS {
+            return Err("There is no room: the table would go off the edge of the sheet.");
+        }
+        if !self.room_for(i, &Rect { r1: t.r2 + 1, r2: t.r2 + n, ..t }) {
+            return Err("Something is in the way below the table. Move it or the table first.");
+        }
+        let at = at.clamp(t.r1 + 1, t.r2 + 1);
+        self.relocate(|(r, c)| (t.contains((r, c)) && r >= at).then_some((r + n, c)));
+        self.tables[i].rect.r2 += n;
+        Ok(())
+    }
+
+    /// Removes table `i` and everything in it: text, bold, keys and lines.
+    fn remove_table_and_contents(&mut self, i: usize) {
+        let t = self.tables.remove(i).rect;
+        self.clear_text(&t);
+        self.bold.retain(|p| !t.contains(*p));
+        self.links.retain(|l| !t.contains(l.a) && !t.contains(l.b));
+        self.prune_keys();
+    }
+
+    /// Deletes sheet columns `from..=to` from table `i`, with their lines;
+    /// the columns after them move left. Deleting every column removes the
+    /// table. Returns true if the table is gone.
+    pub fn delete_table_cols(&mut self, i: usize, from: usize, to: usize) -> bool {
+        let t = self.tables[i].rect;
+        let (from, to) = (from.max(t.c1), to.min(t.c2));
+        if from > to {
+            return false;
+        }
+        if from == t.c1 && to == t.c2 {
+            self.remove_table_and_contents(i);
+            return true;
+        }
+        let gone = Rect { c1: from, c2: to, ..t };
+        self.clear_text(&gone);
+        self.bold.retain(|p| !gone.contains(*p));
+        self.keys.retain(|p| !gone.contains(*p));
+        self.links.retain(|l| !gone.contains(l.a) && !gone.contains(l.b));
+        let n = to - from + 1;
+        self.relocate(|(r, c)| (t.contains((r, c)) && c > to).then(|| (r, c - n)));
+        self.tables[i].rect.c2 -= n;
+        false
+    }
+
+    /// Deletes sheet rows `from..=to` from table `i`; the rows after them
+    /// move up. Lines and keys belong to columns, so they stay, even when
+    /// the header row goes and the next row takes its place. Deleting every
+    /// row removes the table. Returns true if the table is gone.
+    pub fn delete_table_rows(&mut self, i: usize, from: usize, to: usize) -> bool {
+        let t = self.tables[i].rect;
+        let (from, to) = (from.max(t.r1), to.min(t.r2));
+        if from > to {
+            return false;
+        }
+        if from == t.r1 && to == t.r2 {
+            self.remove_table_and_contents(i);
+            return true;
+        }
+        // Lines attach to columns: hold them on the header row while rows move.
+        for l in &mut self.links {
+            for end in [&mut l.a, &mut l.b] {
+                if t.contains(*end) {
+                    end.0 = t.r1;
+                }
+            }
+        }
+        let gone = Rect { r1: from, r2: to, ..t };
+        self.clear_text(&gone);
+        self.bold.retain(|p| !gone.contains(*p));
+        let n = to - from + 1;
+        self.relocate(|(r, c)| (t.contains((r, c)) && r > to).then(|| (r - n, c)));
+        self.tables[i].rect.r2 -= n;
+        false
     }
 
     /// The cells that move with table `i`: the table itself plus its name,
@@ -351,27 +613,7 @@ impl Sheet {
         let block = self.table_block(i);
         let to = |(r, c): Pos| ((r as isize + dr) as usize, (c as isize + dc) as usize);
 
-        let moved: Vec<(Pos, String)> =
-            self.cells.iter().filter(|(p, _)| block.contains(**p)).map(|(p, v)| (*p, v.clone())).collect();
-        for (p, _) in &moved {
-            self.cells.remove(p);
-        }
-        for (p, v) in moved {
-            self.cells.insert(to(p), v);
-        }
-        let bold: Vec<Pos> = self.bold.iter().copied().filter(|p| block.contains(*p)).collect();
-        for p in &bold {
-            self.bold.remove(p);
-        }
-        self.bold.extend(bold.into_iter().map(to));
-        for (a, b) in &mut self.links {
-            if block.contains(*a) {
-                *a = to(*a);
-            }
-            if block.contains(*b) {
-                *b = to(*b);
-            }
-        }
+        self.relocate(|p| block.contains(p).then(|| to(p)));
         let t = &mut self.tables[i].rect;
         (t.r1, t.c1) = to((t.r1, t.c1));
         (t.r2, t.c2) = to((t.r2, t.c2));
@@ -520,7 +762,7 @@ mod tests {
         assert_eq!(s.get((7, 2)), "1");
         assert_eq!(s.get((1, 1)), "");
         assert!(s.is_bold((5, 2)) && !s.is_bold((1, 1)));
-        assert_eq!(s.links, vec![((6, 2), (10, 5))]);
+        assert_eq!(s.links, vec![Link::new((6, 2), (10, 5))]);
     }
 
     #[test]
@@ -542,7 +784,7 @@ mod tests {
         assert!(!s.add_link((9, 2), (0, 1)));
         assert!(!s.add_link((3, 3), (3, 3)));
         assert!(s.add_link((0, 1), (4, 4)));
-        assert_eq!(s.links, vec![((0, 1), (9, 2)), ((0, 1), (4, 4))]);
+        assert_eq!(s.links, vec![Link::new((0, 1), (9, 2)), Link::new((0, 1), (4, 4))]);
     }
 
     #[test]
@@ -594,6 +836,8 @@ mod tests {
         s.make_table(Rect { r1: 2, c1: 5, r2: 3, c2: 5 });
         s.tables[1].color = 4;
         s.add_link((2, 5), (2, 1));
+        s.links[0].many = (true, false);
+        s.set_keys(&[(2, 1)], true);
 
         let clip = s.copy_clip(&Rect { r1: 2, c1: 0, r2: 3, c2: 6 });
         let r = s.paste_clip((10, 0), &clip).unwrap();
@@ -602,7 +846,8 @@ mod tests {
         assert!(s.is_bold((11, 1)));
         assert_eq!(s.tables[2], Table { rect: Rect { r1: 10, c1: 1, r2: 11, c2: 2 }, color: s.tables[0].color });
         assert_eq!(s.tables[3], Table { rect: Rect { r1: 10, c1: 5, r2: 11, c2: 5 }, color: 4 });
-        assert!(s.links.contains(&((10, 5), (10, 1))));
+        assert!(s.links.contains(&Link { a: (10, 5), b: (10, 1), many: (true, false) }));
+        assert!(s.is_key((10, 1)) && !s.is_key((10, 2)));
 
         // One coloured header cell pastes as a coloured cell.
         let one = s.copy_clip(&Rect { r1: 2, c1: 5, r2: 2, c2: 5 });
@@ -620,6 +865,111 @@ mod tests {
         assert_eq!(s.tables.len(), before);
         assert_eq!(s.get((11, 1)), "user_id");
         assert!(clip.matches(&(clip.text.replace('\n', "\r\n") + "\r\n")));
+    }
+
+    #[test]
+    fn typing_beside_or_below_a_table_grows_it() {
+        let mut s = sheet_with(&[((1, 1), "users"), ((2, 1), "id"), ((6, 1), "orders")]);
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        s.make_table(Rect { r1: 7, c1: 1, r2: 8, c2: 2 });
+        assert!(s.grow_table_to((3, 3))); // just right of it
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 3, c2: 3 });
+        assert!(s.grow_table_to((4, 2))); // just below it
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 4, c2: 3 });
+        assert!(s.grow_table_to((5, 1)));
+        // Not onto the next table's name, not diagonally, not from a gap away.
+        assert!(!s.grow_table_to((6, 1)));
+        assert!(!s.grow_table_to((6, 4)));
+        assert!(!s.grow_table_to((2, 6)));
+        assert!(!s.grow_table_to((1, 1)));
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 5, c2: 3 });
+    }
+
+    #[test]
+    fn inserting_and_deleting_table_columns() {
+        let mut s = sheet_with(&[((2, 1), "id"), ((2, 2), "email"), ((2, 3), "name"), ((3, 2), "a@b.c"), ((2, 6), "user_id")]);
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 3 });
+        s.make_table(Rect { r1: 2, c1: 6, r2: 3, c2: 6 });
+        s.set_keys(&[(2, 1)], true);
+        s.bold.insert((3, 2));
+        s.add_link((2, 6), (2, 1));
+        s.add_link((2, 6), (2, 3));
+
+        s.insert_table_cols(0, 2, 1).unwrap();
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 3, c2: 4 });
+        assert_eq!((s.get((2, 2)), s.get((2, 3)), s.get((2, 4)), s.get((3, 3))), ("", "email", "name", "a@b.c"));
+        assert!(s.is_bold((3, 3)) && !s.is_bold((3, 2)));
+        assert_eq!(s.links[1], Link::new((2, 6), (2, 4)));
+        // No room: the next table is one column away.
+        assert!(s.insert_table_cols(0, 2, 1).is_ok());
+        assert!(s.insert_table_cols(0, 2, 1).is_err());
+
+        // Delete the two empty columns, then "name" with its line.
+        assert!(!s.delete_table_cols(0, 2, 3));
+        assert_eq!((s.get((2, 2)), s.get((2, 3))), ("email", "name"));
+        assert!(!s.delete_table_cols(0, 3, 3));
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        assert_eq!(s.links, vec![Link::new((2, 6), (2, 1))]);
+        assert_eq!(s.get((2, 3)), "");
+        // Deleting the key column drops the key; deleting them all drops the table.
+        assert!(s.is_key((2, 1)));
+        assert!(!s.delete_table_cols(0, 1, 1));
+        assert!(s.keys.is_empty() && s.links.is_empty());
+        assert_eq!(s.get((2, 1)), "email");
+        assert!(s.delete_table_cols(0, 0, 9));
+        assert_eq!(s.tables.len(), 1);
+        assert_eq!(s.get((2, 1)), "");
+    }
+
+    #[test]
+    fn inserting_and_deleting_table_rows() {
+        let mut s = sheet_with(&[((2, 1), "id"), ((3, 1), "1"), ((4, 1), "2"), ((9, 1), "ref")]);
+        s.make_table(Rect { r1: 2, c1: 1, r2: 4, c2: 2 });
+        s.make_table(Rect { r1: 9, c1: 1, r2: 9, c2: 1 });
+        s.set_keys(&[(2, 1)], true);
+        s.links.push(Link::new((9, 1), (4, 1))); // an old file may attach to a body cell
+
+        // Asking for a row above the header puts it just under the header.
+        s.insert_table_rows(0, 2, 2).unwrap();
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 6, c2: 2 });
+        assert_eq!((s.get((2, 1)), s.get((3, 1)), s.get((5, 1)), s.get((6, 1))), ("id", "", "1", "2"));
+        // Rows 7 and 8 are free; the other table's row 9 is not.
+        assert!(s.insert_table_rows(0, 7, 3).is_err());
+
+        assert!(!s.delete_table_rows(0, 3, 5));
+        assert_eq!(s.tables[0].rect, Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        assert_eq!((s.get((2, 1)), s.get((3, 1)), s.get((4, 1))), ("id", "2", ""));
+        assert_eq!(s.links, vec![Link::new((9, 1), (2, 1))]);
+        // Deleting the header row: the next row becomes the header, keys and lines stay.
+        assert!(!s.delete_table_rows(0, 2, 2));
+        assert_eq!(s.get((2, 1)), "2");
+        assert!(s.is_key((2, 1)));
+        assert_eq!(s.links.len(), 1);
+        assert!(s.delete_table_rows(0, 2, 2));
+        assert!(s.links.is_empty() && s.keys.is_empty());
+    }
+
+    #[test]
+    fn keys_and_many_ends() {
+        let mut s = sheet_with(&[((2, 1), "id"), ((2, 5), "user_id")]);
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        s.make_table(Rect { r1: 2, c1: 5, r2: 3, c2: 5 });
+        assert_eq!(s.headers_in(&Rect { r1: 3, c1: 2, r2: 3, c2: 5 }), vec![(2, 2), (2, 5)]);
+        s.set_keys(&[(2, 1), (3, 1)], true);
+        assert!(s.is_key((2, 1)) && !s.is_key((3, 1)));
+        s.add_link((2, 1), (2, 5));
+        // Unmarked: the key is what the other column refers to.
+        assert_eq!(s.link_direction(&s.links[0]), ((2, 5), (2, 1)));
+        let ends = s.link_ends_in(&Rect { r1: 3, c1: 1, r2: 3, c2: 1 });
+        assert_eq!(ends, vec![(0, false)]);
+        s.set_many(&ends, true);
+        assert!(s.is_many((0, false)) && !s.is_many((0, true)));
+        assert_eq!(s.link_direction(&s.links[0]), ((2, 1), (2, 5)));
+        // Keys go when their table does, and move with it.
+        s.move_table(0, 5, 0).unwrap();
+        assert!(s.is_key((7, 1)));
+        s.remove_table_at((7, 1));
+        assert!(s.keys.is_empty());
     }
 
     #[test]

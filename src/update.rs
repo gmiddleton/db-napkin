@@ -3,7 +3,7 @@
 //! The check runs on a background thread and never blocks the app. Where
 //! DB Napkin was installed from its .deb (Linux) or is a normal .app (macOS),
 //! "Update now" downloads and installs the new version in place; otherwise
-//! it opens the release page.
+//! (on Windows, or when built from source) it opens the release page.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,8 @@ pub fn asset_name() -> Option<&'static str> {
         Some("db-napkin_amd64.deb")
     } else if cfg!(target_os = "macos") {
         Some("DB-Napkin.dmg")
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some("DB-Napkin.exe")
     } else {
         None
     }
@@ -246,7 +248,14 @@ pub fn relaunch(method: &Method, file: Option<&Path>) {
 
 /// Opens a web page in the default browser.
 pub fn open_url(url: &str) {
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    // On Windows, Explorer hands a web address to the default browser.
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
     let _ = Command::new(opener).arg(url).spawn();
 }
 
