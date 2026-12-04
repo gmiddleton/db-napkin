@@ -102,7 +102,7 @@ To turn the check off, set `"check_updates": false` in `settings.json` (in `~/.l
 | Arrows, `Shift` + arrows | Move, extend the selection |
 | `Home` | Go to column A, or to A1 from column A |
 | `Ctrl`/`⌘` + `Home`, `Ctrl`/`⌘` + `End` | Go to A1, go to the last cell in use |
-| `Delete` / `Backspace` | Clears the selected cells, and removes any table selected whole (with its connections) |
+| `Delete` / `Backspace` | Clears the selected cells, and removes any table selected whole, including its name if it has one (with its connections) |
 | `Ctrl`/`⌘` + `T` | Make table |
 | `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
 | `Alt`/`⌥` + arrows | Move the selected table one cell |

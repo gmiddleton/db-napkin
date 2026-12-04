@@ -154,15 +154,19 @@ impl Sheet {
         }
     }
 
-    /// The tables lying wholly inside `r`.
+    /// The tables selected whole by `r`: every cell of the table and, if
+    /// it has one, its name in the row above.
     pub fn tables_within(&self, r: &Rect) -> impl Iterator<Item = usize> + '_ {
         let r = *r;
-        let inside = move |t: &Table| r.contains((t.rect.r1, t.rect.c1)) && r.contains((t.rect.r2, t.rect.c2));
-        self.tables.iter().enumerate().filter(move |(_, t)| inside(t)).map(|(i, _)| i)
+        (0..self.tables.len()).filter(move |&i| {
+            let b = self.table_block(i);
+            r.contains((b.r1, b.c1)) && r.contains((b.r2, b.c2))
+        })
     }
 
     /// What Delete does to the range `r`: clears its text and removes every
-    /// table wholly inside it, with that table's connections. Returns false
+    /// table it selects whole (see [`Sheet::tables_within`]), with that
+    /// table's connections. Returns false
     /// if there was nothing to delete.
     pub fn delete_range(&mut self, r: &Rect) -> bool {
         let gone: Vec<Rect> = self.tables_within(r).map(|i| self.tables[i].rect).collect();
@@ -559,15 +563,20 @@ mod tests {
 
     #[test]
     fn delete_removes_tables_wholly_selected_with_their_links() {
-        let mut s = sheet_with(&[((2, 1), "id"), ((10, 5), "user_id"), ((20, 0), "note")]);
+        let mut s = sheet_with(&[((1, 1), "users"), ((2, 1), "id"), ((10, 5), "user_id"), ((20, 0), "note")]);
         s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
         s.make_table(Rect { r1: 10, c1: 5, r2: 11, c2: 6 });
         s.add_link((2, 1), (10, 5));
         // Part of a table: only its text goes.
         assert!(s.delete_range(&Rect { r1: 2, c1: 1, r2: 2, c2: 2 }));
         assert_eq!(s.tables.len(), 2);
-        // All of the first table: it goes, and so does its connection.
-        assert!(s.delete_range(&Rect { r1: 0, c1: 0, r2: 5, c2: 3 }));
+        // Every cell of a named table but not its name: the table stays.
+        s.set((2, 1), "id");
+        assert!(s.delete_range(&Rect { r1: 2, c1: 1, r2: 3, c2: 2 }));
+        assert_eq!(s.tables.len(), 2);
+        assert_eq!(s.get((1, 1)), "users");
+        // The table and its name: it goes, and so does its connection.
+        assert!(s.delete_range(&Rect { r1: 1, c1: 1, r2: 3, c2: 2 }));
         assert_eq!(s.tables.len(), 1);
         assert!(s.links.is_empty());
         // An empty table still counts as something to delete.
