@@ -14,7 +14,7 @@ use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
 use crate::mermaid::to_mermaid;
 use crate::update::{self, Method, Release, State as UpdateState};
-use crate::sheet::{cell_name, col_name, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
+use crate::sheet::{cell_name, col_name, Clip, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 
 // Sizes at 100% zoom, in points.
 const ROW_H: f32 = 26.0;
@@ -357,6 +357,8 @@ pub struct NapkinApp {
     zoom_gesture_time: f64,
     flash: Option<(String, f64)>,
     clipboard: Option<arboard::Clipboard>,
+    /// The last copy made here, so pasting it keeps colours, bold and lines.
+    copied: Option<Clip>,
     mod_key: &'static str,
 
     /// The file this napkin lives in; None until it is first saved.
@@ -423,6 +425,7 @@ impl NapkinApp {
             zoom_gesture_time: 0.0,
             flash: None,
             clipboard: None,
+            copied: None,
             mod_key: if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" },
             path: None,
             revision: 0,
@@ -719,11 +722,12 @@ impl NapkinApp {
         self.sheet.set_bold(&r, on);
     }
 
+    /// Delete: clears the selected text and removes any table selected whole.
     fn clear_selection(&mut self) {
         let r = self.selection();
-        if self.sheet.has_text(&r) {
+        if self.sheet.has_text(&r) || self.sheet.tables_within(&r).next().is_some() {
             self.checkpoint();
-            self.sheet.clear_text(&r);
+            self.sheet.delete_range(&r);
         }
     }
 
@@ -1063,7 +1067,9 @@ impl NapkinApp {
 
     fn copy(&mut self, ctx: &egui::Context, cut: bool) {
         let r = self.selection();
-        let tsv = self.sheet.to_tsv(&r);
+        let clip = self.sheet.copy_clip(&r);
+        let tsv = clip.text.clone();
+        self.copied = Some(clip);
         let html = self.sheet.to_html(&r);
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new().ok();
@@ -1080,7 +1086,11 @@ impl NapkinApp {
     fn paste(&mut self, text: &str) {
         let at = (self.selection().r1, self.selection().c1);
         let before = self.sheet.clone();
-        if let Some(r) = self.sheet.paste_tsv(at, text) {
+        let pasted = match self.copied.as_ref().filter(|c| c.matches(text)) {
+            Some(clip) => self.sheet.paste_clip(at, clip),
+            None => self.sheet.paste_tsv(at, text),
+        };
+        if let Some(r) = pasted {
             self.undo.push(before);
             self.redo.clear();
             self.revision += 1;
