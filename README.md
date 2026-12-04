@@ -77,7 +77,7 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
       fact_sales -- dim_product : product_key
       fact_sales -- dim_store : store_key
   ```
-- Copy pastes into docs and chat as a table; paste accepts tab-separated text from spreadsheets.
+- Copy pastes into docs and chat as a table, with header colours; paste accepts tab-separated text from spreadsheets. Pasting within the napkin keeps the colours, bold and connections: copy a table (or just a coloured header cell) and paste it elsewhere to duplicate it.
 
 ## Updates
 
@@ -102,7 +102,7 @@ To turn the check off, set `"check_updates": false` in `settings.json` (in `~/.l
 | Arrows, `Shift` + arrows | Move, extend the selection |
 | `Home` | Go to column A, or to A1 from column A |
 | `Ctrl`/`⌘` + `Home`, `Ctrl`/`⌘` + `End` | Go to A1, go to the last cell in use |
-| `Delete` / `Backspace` | Clears the selected cells |
+| `Delete` / `Backspace` | Clears the selected cells, and removes any table selected whole (with its connections) |
 | `Ctrl`/`⌘` + `T` | Make table |
 | `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
 | `Alt`/`⌥` + arrows | Move the selected table one cell |

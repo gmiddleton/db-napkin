@@ -56,6 +56,26 @@ pub struct Table {
     pub color: usize,
 }
 
+/// What Copy takes from the sheet, so that pasting inside Napkin brings the
+/// bold, the table colours and the connections along with the text.
+/// Positions are relative to the top-left corner of the copied range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    /// The tab-separated text that went on the system clipboard.
+    pub text: String,
+    pub bold: Vec<Pos>,
+    pub tables: Vec<Table>,
+    pub links: Vec<(Pos, Pos)>,
+}
+
+impl Clip {
+    /// True if `text` (as it came back from the clipboard) is this clip's text.
+    pub fn matches(&self, text: &str) -> bool {
+        let norm = |t: &str| t.replace('\r', "").trim_end_matches('\n').to_string();
+        norm(text) == norm(&self.text)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sheet {
     pub cells: HashMap<Pos, String>,
@@ -132,6 +152,86 @@ impl Sheet {
         for p in r.positions() {
             self.cells.remove(&p);
         }
+    }
+
+    /// The tables lying wholly inside `r`.
+    pub fn tables_within(&self, r: &Rect) -> impl Iterator<Item = usize> + '_ {
+        let r = *r;
+        let inside = move |t: &Table| r.contains((t.rect.r1, t.rect.c1)) && r.contains((t.rect.r2, t.rect.c2));
+        self.tables.iter().enumerate().filter(move |(_, t)| inside(t)).map(|(i, _)| i)
+    }
+
+    /// What Delete does to the range `r`: clears its text and removes every
+    /// table wholly inside it, with that table's connections. Returns false
+    /// if there was nothing to delete.
+    pub fn delete_range(&mut self, r: &Rect) -> bool {
+        let gone: Vec<Rect> = self.tables_within(r).map(|i| self.tables[i].rect).collect();
+        if gone.is_empty() && !self.has_text(r) {
+            return false;
+        }
+        self.clear_text(r);
+        self.tables.retain(|t| !gone.contains(&t.rect));
+        self.links.retain(|&(a, b)| !gone.iter().any(|t| t.contains(a) || t.contains(b)));
+        true
+    }
+
+    /// Copies the range `r`: its text, bold, the parts of tables whose
+    /// header row it includes, and the connections between those.
+    pub fn copy_clip(&self, r: &Rect) -> Clip {
+        let rel = |(row, c): Pos| (row - r.r1, c - r.c1);
+        let mut bold: Vec<Pos> = self.bold.iter().copied().filter(|p| r.contains(*p)).map(rel).collect();
+        bold.sort();
+        let tables = self
+            .tables
+            .iter()
+            .filter(|t| t.rect.intersects(r) && t.rect.r1 >= r.r1 && t.rect.r1 <= r.r2)
+            .map(|t| {
+                let part = Rect {
+                    r1: t.rect.r1,
+                    c1: t.rect.c1.max(r.c1),
+                    r2: t.rect.r2.min(r.r2),
+                    c2: t.rect.c2.min(r.c2),
+                };
+                let (r1, c1) = rel((part.r1, part.c1));
+                let (r2, c2) = rel((part.r2, part.c2));
+                Table { rect: Rect { r1, c1, r2, c2 }, color: t.color }
+            })
+            .collect();
+        let links = self
+            .links
+            .iter()
+            .filter(|(a, b)| r.contains(*a) && r.contains(*b))
+            .map(|&(a, b)| (rel(a), rel(b)))
+            .collect();
+        Clip { text: self.to_tsv(r), bold, tables, links }
+    }
+
+    /// Pastes a clip with its top-left corner at `at`. Tables that would
+    /// run off the sheet or overlap a table already there come in as plain
+    /// text. Returns the range written, clipped to the sheet.
+    pub fn paste_clip(&mut self, at: Pos, clip: &Clip) -> Option<Rect> {
+        let area = self.paste_tsv(at, &clip.text)?;
+        let to = |(r, c): Pos| (r + at.0, c + at.1);
+        for p in area.positions() {
+            self.bold.remove(&p);
+        }
+        self.bold.extend(clip.bold.iter().map(|&p| to(p)).filter(|&p| area.contains(p)));
+        for t in &clip.tables {
+            let (r1, c1) = to((t.rect.r1, t.rect.c1));
+            let (r2, c2) = to((t.rect.r2, t.rect.c2));
+            let rect = Rect { r1, c1, r2, c2 };
+            let fits = area.contains((r1, c1)) && area.contains((r2, c2));
+            if fits && !self.tables.iter().any(|o| o.rect.intersects(&rect)) {
+                self.tables.push(Table { rect, color: t.color });
+            }
+        }
+        for &(a, b) in &clip.links {
+            let (a, b) = (to(a), to(b));
+            if self.is_header(a) && self.is_header(b) {
+                self.add_link(a, b);
+            }
+        }
+        Some(area)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -289,7 +389,13 @@ impl Sheet {
             for c in r.c1..=r.c2 {
                 let p = (row, c);
                 let bold = self.is_bold(p) || self.is_header(p);
-                s.push_str("<td>");
+                match self.table_at(p) {
+                    Some(t) if t.rect.r1 == row => {
+                        let [r, g, b] = TABLE_COLORS[t.color % TABLE_COLORS.len()];
+                        s.push_str(&format!("<td style=\"background-color:#{r:02x}{g:02x}{b:02x};color:#ffffff\">"));
+                    }
+                    _ => s.push_str("<td>"),
+                }
                 if bold {
                     s.push_str("<b>");
                 }
@@ -452,11 +558,67 @@ mod tests {
     }
 
     #[test]
+    fn delete_removes_tables_wholly_selected_with_their_links() {
+        let mut s = sheet_with(&[((2, 1), "id"), ((10, 5), "user_id"), ((20, 0), "note")]);
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        s.make_table(Rect { r1: 10, c1: 5, r2: 11, c2: 6 });
+        s.add_link((2, 1), (10, 5));
+        // Part of a table: only its text goes.
+        assert!(s.delete_range(&Rect { r1: 2, c1: 1, r2: 2, c2: 2 }));
+        assert_eq!(s.tables.len(), 2);
+        // All of the first table: it goes, and so does its connection.
+        assert!(s.delete_range(&Rect { r1: 0, c1: 0, r2: 5, c2: 3 }));
+        assert_eq!(s.tables.len(), 1);
+        assert!(s.links.is_empty());
+        // An empty table still counts as something to delete.
+        assert!(s.delete_range(&Rect { r1: 10, c1: 5, r2: 11, c2: 6 }));
+        assert!(s.tables.is_empty());
+        assert!(!s.delete_range(&Rect { r1: 0, c1: 0, r2: 5, c2: 5 }));
+        assert_eq!(s.get((20, 0)), "note");
+    }
+
+    #[test]
+    fn paste_keeps_colour_bold_and_links() {
+        let mut s = sheet_with(&[((2, 1), "id"), ((2, 2), "email"), ((3, 1), "1"), ((2, 5), "user_id")]);
+        s.bold.insert((3, 1));
+        s.make_table(Rect { r1: 2, c1: 1, r2: 3, c2: 2 });
+        s.make_table(Rect { r1: 2, c1: 5, r2: 3, c2: 5 });
+        s.tables[1].color = 4;
+        s.add_link((2, 5), (2, 1));
+
+        let clip = s.copy_clip(&Rect { r1: 2, c1: 0, r2: 3, c2: 6 });
+        let r = s.paste_clip((10, 0), &clip).unwrap();
+        assert_eq!(r, Rect { r1: 10, c1: 0, r2: 11, c2: 6 });
+        assert_eq!(s.get((10, 1)), "id");
+        assert!(s.is_bold((11, 1)));
+        assert_eq!(s.tables[2], Table { rect: Rect { r1: 10, c1: 1, r2: 11, c2: 2 }, color: s.tables[0].color });
+        assert_eq!(s.tables[3], Table { rect: Rect { r1: 10, c1: 5, r2: 11, c2: 5 }, color: 4 });
+        assert!(s.links.contains(&((10, 5), (10, 1))));
+
+        // One coloured header cell pastes as a coloured cell.
+        let one = s.copy_clip(&Rect { r1: 2, c1: 5, r2: 2, c2: 5 });
+        s.paste_clip((30, 8), &one).unwrap();
+        assert_eq!(s.table_at((30, 8)).map(|t| t.color), Some(4));
+        assert!(s.is_header((30, 8)));
+
+        // Body cells alone have no header to carry the colour.
+        let body = s.copy_clip(&Rect { r1: 3, c1: 1, r2: 3, c2: 2 });
+        assert!(body.tables.is_empty());
+
+        // Onto another table: the text lands, the existing table stays.
+        let before = s.tables.len();
+        s.paste_clip((11, 1), &one).unwrap();
+        assert_eq!(s.tables.len(), before);
+        assert_eq!(s.get((11, 1)), "user_id");
+        assert!(clip.matches(&(clip.text.replace('\n', "\r\n") + "\r\n")));
+    }
+
+    #[test]
     fn html_marks_bold_and_header_cells() {
         let mut s = sheet_with(&[((0, 0), "a<b"), ((1, 0), "x")]);
         s.make_table(Rect { r1: 0, c1: 0, r2: 1, c2: 0 });
         let html = s.to_html(&Rect { r1: 0, c1: 0, r2: 1, c2: 0 });
-        assert!(html.contains("<td><b>a&lt;b</b></td>"));
+        assert!(html.contains("<td style=\"background-color:#2f5fb3;color:#ffffff\"><b>a&lt;b</b></td>"));
         assert!(html.contains("<td>x</td>"));
     }
 }
