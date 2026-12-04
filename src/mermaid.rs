@@ -1,64 +1,24 @@
 //! "Copy as Mermaid diagram": the tables and connections as plain boxes and
-//! lines, exactly as sketched: no guessed types or keys.
+//! lines, exactly as sketched: nothing is guessed. Primary keys and "many"
+//! ends appear only where they were marked.
 //!
 //! Mermaid's ER diagram needs a type for every column, so this uses its
 //! class diagram instead: each table is a box listing its column names, and
 //! each connection is a line labelled with the columns it joins.
 
-use std::collections::HashSet;
-
-use crate::sheet::{Pos, Sheet, Table};
-
-/// Letters, digits and underscores only; Mermaid is strict about names.
-fn ident(s: &str, fallback: &str) -> String {
-    let mut out: String =
-        s.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
-    while out.contains("__") {
-        out = out.replace("__", "_");
-    }
-    let out = out.trim_matches('_').to_string();
-    match out.chars().next() {
-        None => fallback.to_string(),
-        Some(c) if c.is_ascii_digit() => format!("_{out}"),
-        _ => out,
-    }
-}
-
-fn title<'a>(sheet: &'a Sheet, t: &Table) -> Option<&'a str> {
-    if t.rect.r1 == 0 {
-        return None;
-    }
-    (t.rect.c1..=t.rect.c2).map(|c| sheet.get((t.rect.r1 - 1, c))).find(|v| !v.trim().is_empty())
-}
+use crate::names::{columns, split_header, table_names};
+use crate::sheet::{Pos, Sheet};
 
 /// The diagram, plus how many tables and connections it contains.
 pub fn to_mermaid(sheet: &Sheet) -> (String, usize, usize) {
-    // Table names, made unique.
-    let mut used = HashSet::new();
-    let names: Vec<String> = sheet
-        .tables
-        .iter()
-        .enumerate()
-        .map(|(i, t)| {
-            let base = ident(title(sheet, t).unwrap_or(""), &format!("table_{}", i + 1));
-            let mut name = base.clone();
-            let mut n = 2;
-            while !used.insert(name.clone()) {
-                name = format!("{base}_{n}");
-                n += 1;
-            }
-            name
-        })
-        .collect();
+    let names = table_names(sheet);
 
     let mut out = String::from("classDiagram\n");
     for (i, t) in sheet.tables.iter().enumerate() {
-        let columns: Vec<String> = (t.rect.c1..=t.rect.c2)
-            .map(|c| sheet.get((t.rect.r1, c)))
-            .filter(|v| !v.trim().is_empty())
-            .enumerate()
-            .map(|(k, v)| ident(v, &format!("column_{}", k + 1)))
-            .collect();
+        // A primary key is marked PK; types are left out, as Mermaid reads
+        // brackets in them (numeric(10, 2)) as a method.
+        let columns: Vec<String> =
+            columns(sheet, t).into_iter().map(|c| if c.key { format!("{} PK", c.name) } else { c.name }).collect();
         if columns.is_empty() {
             out.push_str(&format!("    class {}\n", names[i]));
         } else {
@@ -73,12 +33,18 @@ pub fn to_mermaid(sheet: &Sheet) -> (String, usize, usize) {
     // Connections between two table columns.
     let header = |p: Pos| sheet.column_header(p).map(|h| (sheet.table_index_at(h).unwrap(), h));
     let mut links = 0;
-    for &(a, b) in &sheet.links {
-        let (Some((ta, ha)), Some((tb, hb))) = (header(a), header(b)) else { continue };
-        let (ca, cb) = (sheet.get(ha).trim(), sheet.get(hb).trim());
+    for l in &sheet.links {
+        let (Some((ta, ha)), Some((tb, hb))) = (header(l.a), header(l.b)) else { continue };
+        let (ca, cb) = (split_header(sheet.get(ha)).0, split_header(sheet.get(hb)).0);
         let label = if ca == cb { ca.to_string() } else { format!("{ca} = {cb}") };
         let label: String = label.chars().filter(|c| !c.is_control()).collect();
-        out.push_str(&format!("    {} -- {} : {}\n", names[ta], names[tb], label));
+        // Only what was sketched: "many" ends show as "*" opposite "1".
+        let ends = |many: bool| if many { "\"*\" " } else { "\"1\" " };
+        let (ea, eb) = match l.many {
+            (false, false) => (String::new(), String::new()),
+            (ma, mb) => (ends(ma).to_string(), ends(mb).to_string()),
+        };
+        out.push_str(&format!("    {} {}-- {}{} : {}\n", names[ta], ea, eb, names[tb], label));
         links += 1;
     }
     (out, sheet.tables.len(), links)
@@ -129,10 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn names_are_made_safe_and_unique() {
-        assert_eq!(ident("Order Items (v2)", "x"), "Order_Items_v2");
-        assert_eq!(ident("2fa codes", "x"), "_2fa_codes");
-        assert_eq!(ident("  ", "table_3"), "table_3");
+    fn names_are_made_unique() {
         let mut s = Sheet::default();
         s.set((0, 0), "users");
         s.set((0, 4), "users");
@@ -142,5 +105,22 @@ mod tests {
         let (text, _, _) = to_mermaid(&s);
         assert!(text.contains("class users {\n        id\n    }"));
         assert!(text.contains("class users_2\n"));
+    }
+
+    #[test]
+    fn keys_types_and_many_ends() {
+        let mut s = Sheet::default();
+        s.set((0, 0), "users");
+        s.set((1, 0), "id: integer");
+        s.set((0, 3), "orders");
+        s.set((1, 3), "user_id: integer");
+        s.make_table(Rect { r1: 1, c1: 0, r2: 1, c2: 0 });
+        s.make_table(Rect { r1: 1, c1: 3, r2: 1, c2: 3 });
+        s.set_keys(&[(1, 0)], true);
+        s.add_link((1, 3), (1, 0));
+        s.links[0].many = (true, false);
+        let (text, _, _) = to_mermaid(&s);
+        assert!(text.contains("class users {\n        id PK\n    }"));
+        assert!(text.contains("    orders \"*\" -- \"1\" users : user_id = id\n"));
     }
 }

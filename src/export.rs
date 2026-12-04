@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rust_xlsxwriter::{Color, Format, FormatBorder, Workbook, XlsxError};
+use rust_xlsxwriter::{Color, Format, FormatBorder, FormatUnderline, Workbook, XlsxError};
 
 use crate::sheet::{Pos, Sheet, TABLE_COLORS};
 
@@ -68,6 +68,10 @@ pub fn write_xlsx(sheet: &Sheet, col_widths: &[f32], path: &Path) -> Result<(), 
         let header = table.is_some_and(|t| t.rect.r1 == r);
         if sheet.is_bold(p) || header {
             f = f.set_bold();
+        }
+        if sheet.is_key(p) {
+            // A primary key column's name is underlined, as on screen.
+            f = f.set_underline(FormatUnderline::Single);
         }
         if let Some(t) = table {
             let color = TABLE_COLORS[t.color];

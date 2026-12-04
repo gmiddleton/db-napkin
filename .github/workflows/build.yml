@@ -1,9 +1,10 @@
 name: Build
 
-# Every push and pull request: run the tests and build the Debian and macOS
-# packages (downloadable from the run's summary page).
+# Every push and pull request: run the tests and build the Debian package,
+# the macOS app and the Windows program (downloadable from the run's summary
+# page).
 # Pushes to main: when the version in Cargo.toml has no release yet, publish
-# one with both packages. To release, bump the version and push.
+# one with all three. To release, bump the version and push.
 on:
   push:
     branches: [main]
@@ -48,9 +49,23 @@ jobs:
           name: db-napkin-mac
           path: dist/*.dmg
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Name the program
+        shell: bash
+        run: mkdir dist && cp target/release/db-napkin.exe dist/DB-Napkin.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: db-napkin-windows
+          path: dist/*.exe
+
   release:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-    needs: [linux, mac]
+    needs: [linux, mac, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -73,9 +88,10 @@ jobs:
           mkdir release-files
           cp out/*.deb release-files/db-napkin_amd64.deb
           cp out/*.dmg release-files/DB-Napkin.dmg
+          cp out/*.exe release-files/DB-Napkin.exe
           gh release create "$TAG" release-files/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "DB Napkin $TAG" \
             --generate-notes \
-            --notes "**Debian / Ubuntu:** \`sudo apt install ./db-napkin_amd64.deb\` · **macOS** (Apple Silicon and Intel): open \`DB-Napkin.dmg\` and drag DB Napkin to Applications."
+            --notes "**Debian / Ubuntu:** \`sudo apt install ./db-napkin_amd64.deb\` · **macOS** (Apple Silicon and Intel): open \`DB-Napkin.dmg\` and drag DB Napkin to Applications. · **Windows** (64-bit): run \`DB-Napkin.exe\`; no installation needed."

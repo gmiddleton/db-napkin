@@ -9,22 +9,23 @@ use eframe::egui::{
     Modal, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Theme, Vec2, ViewportCommand, Visuals,
 };
 use crate::editor::LineEdit;
+use crate::lines::{crow_foot, link_end, link_lines, link_path, LinkEnd};
 
 use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
+use crate::image::{self, CROW_FOOT, FONT, LINK_DOT, LINK_GAP, LINK_SPACING, LINK_WIDTH, PAD, ROW_H};
 use crate::mermaid::to_mermaid;
+use crate::sheet::{cell_name, col_name, Clip, Link, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
+use crate::sql;
 use crate::update::{self, Method, Release, State as UpdateState};
-use crate::sheet::{cell_name, col_name, Clip, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 
-// Sizes at 100% zoom, in points.
-const ROW_H: f32 = 26.0;
+// Sizes at 100% zoom, in points. The cell sizes shared with the image
+// export (ROW_H, FONT, PAD) live in image.rs.
 const HEAD_H: f32 = 24.0;
 const ROW_HEAD_W: f32 = 46.0;
 const COL_W: f32 = 120.0;
 const MIN_COL_W: f32 = 36.0;
-const FONT: f32 = 13.5;
 const HEAD_FONT: f32 = 11.5;
-const PAD: f32 = 6.0;
 /// Zoom levels, roughly 12% apart like LibreOffice's. Every way of zooming
 /// moves between these, so text is only ever drawn at a few sizes.
 const ZOOMS: [f32; 17] = [0.5, 0.55, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.4, 1.6, 1.8, 2.0, 2.25, 2.5, 2.8, 3.0];
@@ -34,6 +35,8 @@ const UNDO_LIMIT: usize = 300;
 /// Seconds of quiet before autosave writes.
 const AUTOSAVE_DELAY: f64 = 0.8;
 pub const APP_NAME: &str = "DB Napkin";
+/// How many recently opened napkins the Recent menu lists.
+const RECENT_FILES: usize = 8;
 
 fn grid_id() -> Id {
     Id::unique("napkin-grid")
@@ -155,180 +158,69 @@ enum Hit {
     Corner,
 }
 
+/// Something to do to the table under the cursor, from the Table menu or
+/// a right-click in the grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TableAct {
+    Make,
+    /// Insert columns: false for left of the selection, true for right.
+    InsertCols(bool),
+    /// Insert rows: false for above the selection, true for below.
+    InsertRows(bool),
+    DeleteCols,
+    DeleteRows,
+    Key,
+    Remove,
+}
+
+/// The items of the Table menu. `selected` is how many rows and columns of
+/// the table under the cursor are selected, or None outside a table.
+fn table_menu(ui: &mut egui::Ui, selected: Option<(usize, usize)>, is_key: bool, m: &str) -> Option<TableAct> {
+    let mut act = None;
+    ui.set_min_width(230.0);
+    let (rows, cols) = selected.unwrap_or((1, 1));
+    let count = |n: usize, word: &str| if n == 1 { word.to_string() } else { format!("{n} {word}s") };
+    if ui.add(Button::new("Make table").shortcut_text(format!("{m} T"))).clicked() {
+        act = Some(TableAct::Make);
+    }
+    ui.separator();
+    ui.add_enabled_ui(selected.is_some(), |ui| {
+        let mut item = |ui: &mut egui::Ui, label: String, a: TableAct| {
+            if ui.button(label).clicked() {
+                act = Some(a);
+            }
+        };
+        item(ui, format!("Insert {} left", count(cols, "column")), TableAct::InsertCols(false));
+        item(ui, format!("Insert {} right", count(cols, "column")), TableAct::InsertCols(true));
+        item(ui, format!("Insert {} above", count(rows, "row")), TableAct::InsertRows(false));
+        item(ui, format!("Insert {} below", count(rows, "row")), TableAct::InsertRows(true));
+        ui.separator();
+        item(ui, format!("Delete {}", count(cols, "column")), TableAct::DeleteCols);
+        item(ui, format!("Delete {}", count(rows, "row")), TableAct::DeleteRows);
+        ui.separator();
+        if ui
+            .add(Button::new("Primary key").selected(is_key).shortcut_text(format!("{m} K")))
+            .on_hover_text("Mark the selected columns as the table's primary key. Their names are underlined.")
+            .clicked()
+        {
+            act = Some(TableAct::Key);
+        }
+        if ui.button("Remove table").on_hover_text("Back to plain cells. The text stays.").clicked() {
+            act = Some(TableAct::Remove);
+        }
+    });
+    if act.is_some() {
+        ui.close();
+    }
+    act
+}
+
 /// An action waiting on the "unsaved changes" question.
 #[derive(Clone, Debug, PartialEq)]
 enum Pending {
     New,
     Open(PathBuf),
     Close,
-}
-
-/// One end of a line: a column header cell, the table it heads, and the
-/// highest point the table occupies (its name row, if it has one).
-#[derive(Clone, Copy, Debug)]
-struct LinkEnd {
-    header: egui::Rect,
-    table: egui::Rect,
-    top: f32,
-}
-
-impl LinkEnd {
-    /// Lines meet a header in the middle.
-    fn x(&self) -> f32 {
-        self.header.center().x
-    }
-}
-
-/// Which way a line goes, and the group it shares lanes with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Route {
-    /// Up and over two side-by-side tables; the y of the higher top.
-    Over(f32),
-    /// From the upper table's header round its side and down into the lower
-    /// header; the top-left corners of the upper and lower tables.
-    Around((f32, f32), (f32, f32)),
-}
-
-fn link_route(a: &LinkEnd, b: &LinkEnd) -> Route {
-    let corner = |e: &LinkEnd| (e.table.min.x, e.table.min.y);
-    if a.table.max.y <= b.top {
-        Route::Around(corner(a), corner(b))
-    } else if b.table.max.y <= a.top {
-        Route::Around(corner(b), corner(a))
-    } else {
-        Route::Over(a.top.min(b.top))
-    }
-}
-
-/// The line from header `a` to header `b`, entering each from above.
-/// Lanes (0, 1, 2…) move runs outwards so lines sharing a table stay apart:
-/// `lanes.0` for runs at the upper (or only) table, `lanes.1` at the lower one.
-fn link_path(a: &LinkEnd, b: &LinkEnd, gap: f32, spacing: f32, lanes: (usize, usize)) -> Vec<Pos2> {
-    let (ax, bx) = (a.x(), b.x());
-    let off = lanes.0 as f32 * spacing;
-    let off_lower = lanes.1 as f32 * spacing;
-    match link_route(a, b) {
-        Route::Over(top) => {
-            let y = top - gap - off;
-            vec![Pos2::new(ax, a.header.min.y), Pos2::new(ax, y), Pos2::new(bx, y), Pos2::new(bx, b.header.min.y)]
-        }
-        Route::Around(..) => {
-            let (upper, lower, flipped) = if a.table.max.y <= b.top { (a, b, false) } else { (b, a, true) };
-            let (ux, lx) = if flipped { (bx, ax) } else { (ax, bx) };
-            let ya = upper.top - gap - off;
-            let yb = lower.top - gap - off_lower;
-            let xs = if lx >= upper.table.center().x {
-                upper.table.max.x + gap + off
-            } else {
-                upper.table.min.x - gap - off
-            };
-            let mut pts = vec![
-                Pos2::new(ux, upper.header.min.y),
-                Pos2::new(ux, ya),
-                Pos2::new(xs, ya),
-                Pos2::new(xs, yb),
-                Pos2::new(lx, yb),
-                Pos2::new(lx, lower.header.min.y),
-            ];
-            if flipped {
-                pts.reverse();
-            }
-            pts
-        }
-    }
-}
-
-/// Gives each line its lanes: how many earlier lines run along the same
-/// upper table, and how many come down into the same lower table.
-fn link_lanes(routes: &[Route]) -> Vec<(usize, usize)> {
-    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5;
-    routes
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let before = &routes[..i];
-            match r {
-                Route::Over(top) => {
-                    (before.iter().filter(|o| matches!(o, Route::Over(t) if (t - top).abs() < 0.5)).count(), 0)
-                }
-                Route::Around(u, l) => (
-                    before.iter().filter(|o| matches!(o, Route::Around(ou, _) if near(*ou, *u))).count(),
-                    before.iter().filter(|o| matches!(o, Route::Around(_, ol) if near(*ol, *l))).count(),
-                ),
-            }
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod link_tests {
-    use super::*;
-
-    fn r(x0: f32, y0: f32, x1: f32, y1: f32) -> egui::Rect {
-        egui::Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
-    }
-
-    /// A table at (x, y), 3 columns of 100 and 4 rows of 20; `col`'s header.
-    fn end(x: f32, y: f32, col: f32, titled: bool) -> LinkEnd {
-        let table = r(x, y, x + 300.0, y + 80.0);
-        let header = r(x + col * 100.0, y, x + col * 100.0 + 100.0, y + 20.0);
-        LinkEnd { header, table, top: if titled { y - 20.0 } else { y } }
-    }
-
-    #[test]
-    fn both_ends_are_on_the_headers() {
-        let a = end(0.0, 0.0, 0.0, true);
-        let b = end(400.0, 300.0, 1.0, true);
-        let pts = link_path(&a, &b, 10.0, 6.0, (0, 0));
-        assert_eq!(pts.first().unwrap().y, a.header.min.y);
-        assert_eq!(pts.last().unwrap().y, b.header.min.y);
-        assert!(pts.first().unwrap().x > a.header.min.x && pts.first().unwrap().x < a.header.max.x);
-        assert!(pts.last().unwrap().x > b.header.min.x && pts.last().unwrap().x < b.header.max.x);
-        // Same route drawn from the other end.
-        let back = link_path(&b, &a, 10.0, 6.0, (0, 0));
-        assert_eq!(back.first(), pts.last());
-        assert_eq!(back.last(), pts.first());
-    }
-
-    #[test]
-    fn stacked_tables_go_round_the_upper_one_above_its_name() {
-        let a = end(0.0, 20.0, 0.0, true); // name row from y = 0
-        let b = end(100.0, 300.0, 1.0, true);
-        let pts = link_path(&a, &b, 10.0, 6.0, (0, 0));
-        assert_eq!(pts.len(), 6);
-        assert_eq!(pts[1].y, -10.0); // above the name row
-        assert_eq!(pts[2].x, 310.0); // past the upper table's right side
-        assert_eq!(pts[4].y, 270.0); // above the lower table's name row
-    }
-
-    #[test]
-    fn side_by_side_goes_over_the_top() {
-        let a = end(0.0, 0.0, 2.0, false);
-        let b = end(500.0, 40.0, 0.0, false);
-        let pts = link_path(&a, &b, 10.0, 6.0, (0, 0));
-        assert_eq!(pts.len(), 4);
-        assert_eq!(pts[1].y, -10.0);
-    }
-
-    #[test]
-    fn lines_sharing_a_table_get_separate_lanes() {
-        let (d1, d2, fact) = ((0.0, 0.0), (400.0, 0.0), (100.0, 300.0));
-        let routes = [
-            Route::Around(d1, fact),
-            Route::Around(d1, fact),
-            Route::Around(d2, fact),
-            Route::Over(5.0),
-            Route::Over(5.0),
-        ];
-        assert_eq!(link_lanes(&routes), vec![(0, 0), (1, 1), (0, 2), (0, 0), (1, 0)]);
-        let a = end(0.0, 20.0, 0.0, true);
-        let b = end(0.0, 300.0, 1.0, true);
-        let l0 = link_path(&a, &b, 10.0, 6.0, (0, 0));
-        let l1 = link_path(&a, &b, 10.0, 6.0, (1, 2));
-        assert_eq!(l1[1].y, l0[1].y - 6.0);
-        assert_eq!(l1[2].x, l0[2].x + 6.0);
-        assert_eq!(l1[4].y, l0[4].y - 12.0);
-    }
 }
 
 pub struct NapkinApp {
@@ -356,6 +248,10 @@ pub struct NapkinApp {
     zoom_gesture: f32,
     zoom_gesture_time: f64,
     flash: Option<(String, f64)>,
+    /// A message from somewhere with no clock to hand; shown as the next flash.
+    note: Option<String>,
+    /// Recently opened napkins, newest first.
+    recent: Vec<PathBuf>,
     clipboard: Option<arboard::Clipboard>,
     /// The last copy made here, so pasting it keeps colours, bold and lines.
     copied: Option<Clip>,
@@ -424,6 +320,8 @@ impl NapkinApp {
             zoom_gesture: 1.0,
             zoom_gesture_time: 0.0,
             flash: None,
+            note: None,
+            recent: Settings::load().recent,
             clipboard: None,
             copied: None,
             mod_key: if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" },
@@ -507,22 +405,7 @@ impl NapkinApp {
 
     /// Where a line attaches to the column `p` is in (content coordinates).
     fn link_end(&self, xs: &[f32], p: Pos) -> LinkEnd {
-        match self.sheet.table_at(p) {
-            Some(t) => {
-                let table = self.range_rect(xs, &t.rect);
-                // A name written in the row above counts as part of the table.
-                let named = t.rect.r1 > 0 && (t.rect.c1..=t.rect.c2).any(|c| !self.sheet.get((t.rect.r1 - 1, c)).is_empty());
-                LinkEnd {
-                    header: self.cell_rect(xs, (t.rect.r1, p.1)),
-                    table,
-                    top: if named { table.min.y - self.row_h() } else { table.min.y },
-                }
-            }
-            None => {
-                let cell = self.cell_rect(xs, p);
-                LinkEnd { header: cell, table: cell, top: cell.min.y }
-            }
-        }
+        link_end(&self.sheet, |p| self.cell_rect(xs, p), p)
     }
 
     /// A column's name for messages: its header text, else its cell name.
@@ -710,6 +593,14 @@ impl NapkinApp {
             if self.sheet.get(e.pos) != e.line.text {
                 self.checkpoint();
                 self.sheet.set(e.pos, &e.line.text);
+                // Typing just right of or below a table extends it. That is
+                // its own undo step, so one undo puts the table back as it was.
+                let mut grown = self.sheet.clone();
+                if !e.line.text.is_empty() && grown.grow_table_to(e.pos) {
+                    self.checkpoint();
+                    self.sheet = grown;
+                    self.note = Some("Added to the table. Undo to keep it separate.".to_string());
+                }
             }
         }
     }
@@ -754,6 +645,109 @@ impl NapkinApp {
         }
     }
 
+    /// The table under the cursor and the part of it that is selected.
+    fn selected_in_table(&self) -> Option<(usize, Rect)> {
+        let i = self.sheet.table_index_at(self.act)?;
+        let (t, s) = (self.sheet.tables[i].rect, self.selection());
+        Some((i, Rect { r1: s.r1.max(t.r1), c1: s.c1.max(t.c1), r2: s.r2.min(t.r2), c2: s.c2.min(t.c2) }))
+    }
+
+    /// Inserts as many columns (or rows) as are selected into the table
+    /// under the cursor, before the selection or `after` it.
+    fn insert_in_table(&mut self, ctx: &egui::Context, cols: bool, after: bool) {
+        self.commit_edit();
+        let Some((i, sel)) = self.selected_in_table() else {
+            return self.flash(ctx, "Select a cell in a table first.");
+        };
+        let mut sheet = self.sheet.clone();
+        let done = if cols {
+            sheet.insert_table_cols(i, if after { sel.c2 + 1 } else { sel.c1 }, sel.cols())
+        } else {
+            sheet.insert_table_rows(i, if after { sel.r2 + 1 } else { sel.r1 }, sel.rows())
+        };
+        if let Err(why) = done {
+            return self.flash(ctx, why);
+        }
+        self.checkpoint();
+        self.sheet = sheet;
+        // Put the cursor in the new, empty cells, ready to type.
+        let t = self.sheet.tables[i].rect;
+        if cols {
+            let c = if after { sel.c2 + 1 } else { sel.c1 };
+            self.select((t.r1, c), (t.r1, c + sel.cols() - 1));
+        } else {
+            let r = if after { sel.r2 + 1 } else { sel.r1.max(t.r1 + 1) };
+            self.select((r, self.act.1), (r + sel.rows() - 1, self.act.1));
+        }
+        self.ensure_visible(self.head);
+        self.ensure_visible(self.act);
+    }
+
+    /// Deletes the selected columns (or rows) of the table under the cursor.
+    fn delete_from_table(&mut self, ctx: &egui::Context, cols: bool) {
+        self.commit_edit();
+        let Some((i, sel)) = self.selected_in_table() else {
+            return self.flash(ctx, "Select a cell in a table first.");
+        };
+        self.checkpoint();
+        let gone = if cols {
+            self.sheet.delete_table_cols(i, sel.c1, sel.c2)
+        } else {
+            self.sheet.delete_table_rows(i, sel.r1, sel.r2)
+        };
+        if gone {
+            self.select(self.act, self.act);
+            return;
+        }
+        let t = self.sheet.tables[i].rect;
+        let p = (self.act.0.min(t.r2), self.act.1.min(t.c2));
+        self.select(p, p);
+    }
+
+    fn do_table(&mut self, ctx: &egui::Context, act: TableAct) {
+        match act {
+            TableAct::Make => self.make_table(ctx),
+            TableAct::InsertCols(after) => self.insert_in_table(ctx, true, after),
+            TableAct::InsertRows(after) => self.insert_in_table(ctx, false, after),
+            TableAct::DeleteCols => self.delete_from_table(ctx, true),
+            TableAct::DeleteRows => self.delete_from_table(ctx, false),
+            TableAct::Key => self.toggle_key(ctx),
+            TableAct::Remove => self.remove_table(),
+        }
+    }
+
+    /// What the Table menu needs to know: how much of the table under the
+    /// cursor is selected, and whether all the selected columns are keys.
+    fn table_menu_state(&self) -> (Option<(usize, usize)>, bool) {
+        let headers = self.sheet.headers_in(&self.selection());
+        let is_key = !headers.is_empty() && headers.iter().all(|&p| self.sheet.is_key(p));
+        (self.selected_in_table().map(|(_, r)| (r.rows(), r.cols())), is_key)
+    }
+
+    /// Marks the selected columns as their table's primary key, or unmarks them.
+    fn toggle_key(&mut self, ctx: &egui::Context) {
+        self.commit_edit();
+        let headers = self.sheet.headers_in(&self.selection());
+        if headers.is_empty() {
+            return self.flash(ctx, "Select a column in a table first, then Key.");
+        }
+        let on = !headers.iter().all(|&p| self.sheet.is_key(p));
+        self.checkpoint();
+        self.sheet.set_keys(&headers, on);
+    }
+
+    /// Makes the ends of the lines at the selected columns "many" ends, or plain again.
+    fn toggle_many(&mut self) {
+        self.commit_edit();
+        let ends = self.sheet.link_ends_in(&self.selection());
+        if ends.is_empty() {
+            return;
+        }
+        let on = !ends.iter().all(|&e| self.sheet.is_many(e));
+        self.checkpoint();
+        self.sheet.set_many(&ends, on);
+    }
+
     fn set_table_color(&mut self, color: usize) {
         if let Some(i) = self.sheet.table_index_at(self.act) {
             if self.sheet.tables[i].color != color {
@@ -784,7 +778,7 @@ impl NapkinApp {
             return;
         };
         self.select(to, to);
-        if to == from || self.sheet.links.iter().any(|&(a, b)| (a, b) == (from, to) || (a, b) == (to, from)) {
+        if to == from || self.sheet.links.iter().any(|l| l.joins(from, to)) {
             return;
         }
         self.checkpoint();
@@ -794,13 +788,13 @@ impl NapkinApp {
     }
 
     /// True if a line ends on a column that overlaps `r`.
-    fn link_touches(&self, (a, b): (Pos, Pos), r: &Rect) -> bool {
-        self.sheet.column_rect(a).intersects(r) || self.sheet.column_rect(b).intersects(r)
+    fn link_touches(&self, l: &Link, r: &Rect) -> bool {
+        self.sheet.column_rect(l.a).intersects(r) || self.sheet.column_rect(l.b).intersects(r)
     }
 
     fn has_links_in_selection(&self) -> bool {
         let r = self.selection();
-        self.sheet.links.iter().any(|&l| self.link_touches(l, &r))
+        self.sheet.links.iter().any(|l| self.link_touches(l, &r))
     }
 
     fn remove_links(&mut self) {
@@ -809,7 +803,7 @@ impl NapkinApp {
             return;
         }
         let r = self.selection();
-        let keep: Vec<(Pos, Pos)> = self.sheet.links.iter().copied().filter(|&l| !self.link_touches(l, &r)).collect();
+        let keep: Vec<Link> = self.sheet.links.iter().copied().filter(|l| !self.link_touches(l, &r)).collect();
         self.checkpoint();
         self.sheet.links = keep;
     }
@@ -860,9 +854,49 @@ impl NapkinApp {
         Session { path: self.path.clone(), untitled }.save();
     }
 
+    /// Puts `path` at the top of the Recent menu.
+    fn remember(&mut self, path: &std::path::Path) {
+        let mut settings = Settings::load();
+        settings.recent.retain(|p| p != path);
+        settings.recent.insert(0, path.to_path_buf());
+        settings.recent.truncate(RECENT_FILES);
+        self.recent = settings.recent.clone();
+        settings.save();
+    }
+
+    /// Opens a .sql file as a new, unsaved napkin of its tables.
+    fn import_sql(&mut self, ctx: &egui::Context, path: &std::path::Path) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let read = std::fs::read(path).map_err(|e| e.to_string());
+        match read.and_then(|bytes| sql::from_sql(&String::from_utf8_lossy(&bytes))) {
+            Ok(got) => {
+                let mut col_widths = vec![COL_W; COLS];
+                for (&c, &w) in &got.col_widths {
+                    col_widths[c] = w.max(MIN_COL_W);
+                }
+                self.load_doc(Doc { sheet: got.sheet, col_widths, zoom: self.zoom }, None);
+                // Unlike a napkin just opened, this one has never been saved.
+                self.revision += 1;
+                self.write_session();
+                let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+                let mut msg =
+                    format!("Made {} and {} from {name}.", plural(got.tables, "table"), plural(got.links, "connection"));
+                if got.left_out > 0 {
+                    msg.push_str(&format!(" {} more didn't fit on the sheet.", plural(got.left_out, "table")));
+                }
+                self.flash(ctx, msg);
+            }
+            Err(e) => self.flash(ctx, format!("Couldn't open {name}: {e}.")),
+        }
+    }
+
     fn open_path(&mut self, ctx: &egui::Context, path: PathBuf) {
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sql")) {
+            return self.import_sql(ctx, &path);
+        }
         match doc::load(&path, COL_W) {
             Ok(d) => {
+                self.remember(&path);
                 self.load_doc(d, Some(path));
                 self.write_session();
             }
@@ -915,6 +949,7 @@ impl NapkinApp {
         let Some(path) = dialog.save_file() else { return false };
         let path = with_extension(path, doc::EXTENSION);
         if self.write_to(ctx, &path) {
+            self.remember(&path);
             self.path = Some(path.clone());
             self.write_session();
             self.flash(ctx, format!("Saved to {}", path.display()));
@@ -1008,7 +1043,11 @@ impl NapkinApp {
 
     fn open_dialog(&mut self, ctx: &egui::Context) {
         self.commit_edit();
-        let mut dialog = rfd::FileDialog::new().set_title("Open napkin").add_filter("Napkin", &[doc::EXTENSION]);
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Open a napkin or a SQL file")
+            .add_filter("Napkins and SQL", &[doc::EXTENSION, "sql"])
+            .add_filter("Napkin", &[doc::EXTENSION])
+            .add_filter("SQL (CREATE TABLE statements)", &["sql"]);
         if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()).map(PathBuf::from).or_else(dirs::document_dir) {
             dialog = dialog.set_directory(dir);
         }
@@ -1106,7 +1145,7 @@ impl NapkinApp {
         }
         let mut dialog = rfd::FileDialog::new()
             .set_title("Export to Excel")
-            .set_file_name(match self.path { Some(_) => format!("{}.xlsx", self.file_name()), None => format!("napkin-{}.xlsx", today()) })
+            .set_file_name(self.export_name("xlsx"))
             .add_filter("Excel Workbook", &["xlsx"]);
         if let Some(dir) = dirs::document_dir() {
             dialog = dialog.set_directory(dir);
@@ -1121,6 +1160,71 @@ impl NapkinApp {
             Ok(()) => self.flash(ctx, format!("Exported to {}", path.display())),
             Err(e) => self.flash(ctx, format!("Export failed: {e}")),
         }
+    }
+
+    /// The file name to offer for an export: the napkin's name, or today's date.
+    fn export_name(&self, ext: &str) -> String {
+        match self.path {
+            Some(_) => format!("{}.{ext}", self.file_name()),
+            None => format!("napkin-{}.{ext}", today()),
+        }
+    }
+
+    /// Saves the napkin as a picture: "png" or "svg".
+    fn export_image(&mut self, ctx: &egui::Context, ext: &str) {
+        self.commit_edit();
+        let Some(svg) = image::to_svg(&self.sheet, &self.col_w) else {
+            return self.flash(ctx, "The sheet is empty. Type something first.");
+        };
+        let (title, filter) = if ext == "svg" { ("Export as SVG", "SVG image") } else { ("Export as PNG", "PNG image") };
+        let mut dialog = rfd::FileDialog::new().set_title(title).set_file_name(self.export_name(ext)).add_filter(filter, &[ext]);
+        if let Some(dir) = dirs::picture_dir().or_else(dirs::document_dir) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.save_file() else { return };
+        let path = with_extension(path, ext);
+        let bytes = if ext == "svg" { Ok(svg.text.into_bytes()) } else { image::to_picture(&svg, 2.0).map(|p| p.png) };
+        match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+            Ok(()) => self.flash(ctx, format!("Exported to {}", path.display())),
+            Err(e) => self.flash(ctx, format!("Export failed: {e}")),
+        }
+    }
+
+    /// Puts a picture of the napkin on the clipboard, to paste into a
+    /// document, chat or slide.
+    fn copy_image(&mut self, ctx: &egui::Context) {
+        self.commit_edit();
+        let Some(svg) = image::to_svg(&self.sheet, &self.col_w) else {
+            return self.flash(ctx, "The sheet is empty. Type something first.");
+        };
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        let copied = image::to_picture(&svg, 2.0).and_then(|pic| {
+            let data = arboard::ImageData { width: pic.width, height: pic.height, bytes: pic.rgba.into() };
+            let clipboard = self.clipboard.as_mut().ok_or("the clipboard isn't available")?;
+            clipboard.set_image(data).map_err(|e| e.to_string())
+        });
+        match copied {
+            Ok(()) => {
+                self.copied = None;
+                self.flash(ctx, "Copied as an image.");
+            }
+            Err(e) => self.flash(ctx, format!("Couldn't copy the image: {e}")),
+        }
+    }
+
+    /// Copies the tables as CREATE TABLE statements.
+    fn copy_sql(&mut self, ctx: &egui::Context) {
+        self.commit_edit();
+        let (text, tables, keys) = sql::to_sql(&self.sheet);
+        if tables == 0 {
+            self.flash(ctx, "There are no tables to copy yet. Make one with Make table first.");
+            return;
+        }
+        ctx.copy_text(text);
+        let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+        self.flash(ctx, format!("Copied {} and {} as SQL.", plural(tables, "table"), plural(keys, "foreign key")));
     }
 
     /// Copies the tables and connections as a Mermaid ER diagram.
@@ -1163,6 +1267,7 @@ impl NapkinApp {
                     self.save(ctx);
                 }
                 Key::L => self.connect(ctx),
+                Key::K => self.toggle_key(ctx),
                 Key::T => self.make_table(ctx),
                 Key::M if m.shift => self.copy_mermaid(ctx),
                 Key::Home => self.go_to((0, 0), m.shift),
@@ -1413,6 +1518,23 @@ impl NapkinApp {
                 )
             });
 
+            // Right-click: the Table menu for the cell under the pointer.
+            if resp.secondary_clicked() && self.connect_from.is_none() {
+                if let Some(Hit::Cell(p)) = pointer.map(|pos| self.hit(pos, origin, clip, &xs)) {
+                    self.commit_edit();
+                    if !self.selection().contains(p) {
+                        self.select(p, p);
+                    }
+                }
+            }
+            let (selected, is_key) = self.table_menu_state();
+            let mut table_act = None;
+            resp.context_menu(|ui| table_act = table_menu(ui, selected, is_key, self.mod_key));
+            if let Some(act) = table_act {
+                self.do_table(ui.ctx(), act);
+                focus_grid(ui.ctx());
+            }
+
             // A table can be picked up by its border, or anywhere (including
             // its name) while Alt/Option is held.
             let table_grip = |app: &Self, pos: Pos2| -> Option<usize> {
@@ -1626,27 +1748,20 @@ impl NapkinApp {
             }
 
             // Lines between cells.
-            let link_w = 1.6 * self.zoom.max(0.75);
+            let link_w = LINK_WIDTH * self.zoom.max(0.75);
             let link_stroke = Stroke::new(link_w, pal.link);
             let shift = |e: LinkEnd| LinkEnd {
                 header: to_screen(e.header),
                 table: to_screen(e.table),
                 top: e.top + origin.y,
             };
-            let (gap, spacing) = (10.0 * self.zoom, 6.0 * self.zoom);
-            let ends: Vec<(LinkEnd, LinkEnd)> = self
-                .sheet
-                .links
-                .iter()
-                .map(|&(a, b)| (shift(self.link_end(&xs, a)), shift(self.link_end(&xs, b))))
-                .collect();
-            let routes: Vec<Route> = ends.iter().map(|(a, b)| link_route(a, b)).collect();
-            for ((a, b), lanes) in ends.iter().zip(link_lanes(&routes)) {
-                let pts = link_path(a, b, gap, spacing, lanes);
-                let (first, last) = (pts[0], pts[pts.len() - 1]);
-                painter.add(Shape::line(pts, link_stroke));
-                painter.circle_filled(first, 3.2 * self.zoom, pal.link);
-                painter.circle_filled(last, 3.2 * self.zoom, pal.link);
+            let (gap, spacing) = (LINK_GAP * self.zoom, LINK_SPACING * self.zoom);
+            // The ends are drawn after the text, so a table's name can't hide them.
+            let mut line_ends = Vec::new();
+            for line in link_lines(&self.sheet, |p| to_screen(self.cell_rect(&xs, p)), gap, spacing) {
+                line_ends.push((line.points[0], line.many.0));
+                line_ends.push((line.points[line.points.len() - 1], line.many.1));
+                painter.add(Shape::line(line.points, link_stroke));
             }
             if let (Some(from), Some(pos)) = (self.connect_from, pointer) {
                 let from_end = shift(self.link_end(&xs, from));
@@ -1696,11 +1811,28 @@ impl NapkinApp {
                         let halo = egui::Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(3.0, 0.0));
                         painter.with_clip_rect(rect.intersect(cells_clip)).rect_filled(halo, CornerRadius::same(2), pal.cell);
                     }
-                    painter.with_clip_rect(rect.shrink2(Vec2::new(1.0, 0.0)).intersect(cells_clip)).galley(
-                        pos,
-                        galley,
-                        color,
-                    );
+                    let text_clip = rect.shrink2(Vec2::new(1.0, 0.0)).intersect(cells_clip);
+                    if self.sheet.is_key(p) {
+                        // A primary key column has its name underlined.
+                        let y = pos.y + galley.size().y - 1.0 * self.zoom;
+                        painter.with_clip_rect(text_clip).hline(
+                            pos.x..=pos.x + galley.size().x,
+                            y,
+                            Stroke::new(1.2 * self.zoom.max(0.75), color),
+                        );
+                    }
+                    painter.with_clip_rect(text_clip).galley(pos, galley, color);
+                }
+            }
+
+            // A dot where a line meets a column; a crow's foot at a "many" end.
+            for (end, many) in line_ends {
+                if many {
+                    for prong in crow_foot(end, CROW_FOOT * self.zoom) {
+                        painter.line_segment(prong, link_stroke);
+                    }
+                } else {
+                    painter.circle_filled(end, LINK_DOT * self.zoom, pal.link);
                 }
             }
 
@@ -2005,8 +2137,38 @@ impl NapkinApp {
                 self.request(ui.ctx(), Pending::New);
                 acted = true;
             }
-            if ui.button("Open…").on_hover_text(format!("Open a napkin ({m} O)")).clicked() {
+            // Open… and the napkins opened lately share one menu.
+            let (mut browse, mut reopen) = (false, None);
+            ui.menu_button("Open", |ui| {
+                ui.set_min_width(240.0);
+                if ui
+                    .add(Button::new("Open a file…").shortcut_text(format!("{m} O")))
+                    .on_hover_text("A napkin, or a .sql file of CREATE TABLE statements")
+                    .clicked()
+                {
+                    browse = true;
+                    ui.close();
+                }
+                let recent: Vec<&PathBuf> = self.recent.iter().filter(|p| p.exists()).collect();
+                if !recent.is_empty() {
+                    ui.separator();
+                }
+                for path in recent {
+                    let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    if ui.button(name).on_hover_text(path.display().to_string()).clicked() {
+                        reopen = Some(path.clone());
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(format!("Open a napkin or a SQL file ({m} O), or one you had open lately"));
+            if browse {
                 self.open_dialog(ui.ctx());
+                acted = true;
+            }
+            if let Some(path) = reopen {
+                self.request(ui.ctx(), Pending::Open(path));
                 acted = true;
             }
             if ui.button("Save").on_hover_text(format!("Save ({m} S). Save as: {m} Shift S")).clicked() {
@@ -2058,8 +2220,13 @@ impl NapkinApp {
                 acted = true;
             }
             let in_table = self.sheet.table_index_at(self.act);
-            if ui.add_enabled(in_table.is_some(), Button::new("Remove table")).clicked() {
-                self.remove_table();
+            let (selected, is_key) = self.table_menu_state();
+            let mut table_act = None;
+            ui.menu_button("Table", |ui| table_act = table_menu(ui, selected, is_key, m))
+                .response
+                .on_hover_text("Insert or delete columns and rows, mark the primary key, or remove the table");
+            if let Some(act) = table_act {
+                self.do_table(ui.ctx(), act);
                 acted = true;
             }
             if let Some(i) = in_table {
@@ -2094,12 +2261,34 @@ impl NapkinApp {
                 self.connect(ui.ctx());
                 acted = true;
             }
-            let has_links = self.has_links_in_selection();
-            if ui
-                .add_enabled(has_links, Button::new("Remove links"))
-                .on_hover_text("Remove the lines attached to the selected columns")
-                .clicked()
-            {
+            let ends = self.sheet.link_ends_in(&self.selection());
+            let all_many = !ends.is_empty() && ends.iter().all(|&e| self.sheet.is_many(e));
+            let (mut many, mut unlink) = (false, false);
+            ui.add_enabled_ui(!ends.is_empty(), |ui| {
+                ui.menu_button("Links", |ui| {
+                    ui.set_min_width(230.0);
+                    if ui
+                        .add(Button::new("Many on this side").selected(all_many))
+                        .on_hover_text("Each row at the other end can have many rows here: the line ends in a crow's foot at the selected columns")
+                        .clicked()
+                    {
+                        many = true;
+                        ui.close();
+                    }
+                    if ui.button("Remove links").on_hover_text("Remove the lines attached to the selected columns").clicked() {
+                        unlink = true;
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("Change or remove the lines attached to the selected columns")
+                .on_disabled_hover_text("Select a column that has a line attached");
+            });
+            if many {
+                self.toggle_many();
+                acted = true;
+            }
+            if unlink {
                 self.remove_links();
                 acted = true;
             }
@@ -2120,6 +2309,7 @@ impl NapkinApp {
             // Export and Copy Mermaid share one menu to keep the toolbar on one line.
             let mut export_xlsx = false;
             let mut mermaid = false;
+            let (mut png, mut svg, mut copy_image, mut copy_sql) = (false, false, false, false);
             ui.scope(|ui| {
                 let w = &mut ui.visuals_mut().widgets;
                 for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
@@ -2130,6 +2320,27 @@ impl NapkinApp {
                 ui.menu_button(RichText::new("Export…").family(bold_family()).color(pal.on_accent), |ui| {
                     ui.reset_style();
                     ui.set_min_width(260.0);
+                    if ui
+                        .button("Image (.png)…")
+                        .on_hover_text("A picture of the napkin: tables, text and lines, without the grid")
+                        .clicked()
+                    {
+                        png = true;
+                        ui.close();
+                    }
+                    if ui.button("Image (.svg)…").on_hover_text("The same picture as a drawing that stays sharp at any size").clicked() {
+                        svg = true;
+                        ui.close();
+                    }
+                    if ui
+                        .button("Copy as image")
+                        .on_hover_text("Puts the picture on the clipboard, to paste into a document, chat or slide")
+                        .clicked()
+                    {
+                        copy_image = true;
+                        ui.close();
+                    }
+                    ui.separator();
                     if ui
                         .add(Button::new("Excel file (.xlsx)…").shortcut_text(format!("{m} E")))
                         .on_hover_text("With the bold text, table colours and column widths")
@@ -2146,10 +2357,30 @@ impl NapkinApp {
                         mermaid = true;
                         ui.close();
                     }
+                    if ui
+                        .button("Copy as SQL")
+                        .on_hover_text("The tables as CREATE TABLE statements, with primary and foreign keys. A column's type is what follows a colon in its header (email: text), else it is guessed from the example rows.")
+                        .clicked()
+                    {
+                        copy_sql = true;
+                        ui.close();
+                    }
                 })
                 .response
-                .on_hover_text("Export to Excel, or copy as a Mermaid diagram");
+                .on_hover_text("Export as an image or to Excel, or copy as SQL or a Mermaid diagram");
             });
+            if png || svg {
+                self.export_image(ui.ctx(), if svg { "svg" } else { "png" });
+                acted = true;
+            }
+            if copy_image {
+                self.copy_image(ui.ctx());
+                acted = true;
+            }
+            if copy_sql {
+                self.copy_sql(ui.ctx());
+                acted = true;
+            }
             if export_xlsx {
                 self.export(ui.ctx());
                 acted = true;
@@ -2180,6 +2411,9 @@ impl NapkinApp {
                 .show(ui, |ui| ui.label(RichText::new(reference).monospace().color(pal.fg)));
 
             let now = ui.input(|i| i.time);
+            if let Some(note) = self.note.take() {
+                self.flash = Some((note, now + 4.0));
+            }
             if let Some(from) = self.connect_from {
                 ui.label(
                     RichText::new(format!("Click the column to connect {} to. Esc cancels.", self.column_label(from)))
@@ -2223,7 +2457,7 @@ impl NapkinApp {
                     .on_hover_text(self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new(format!("F2 edit · {m} B bold · {m} L connect · {m} + scroll zoom"))
+                    RichText::new(format!("F2 edit · {m} B bold · {m} K key · {m} L connect · {m} + scroll zoom"))
                         .color(pal.muted)
                         .size(12.0),
                 );
@@ -2261,9 +2495,10 @@ impl eframe::App for NapkinApp {
         }
 
         let title = format!(
-            "{}{} — {APP_NAME}",
+            "{}{} — {APP_NAME} {}",
             self.file_name(),
-            if self.path.is_some() && !self.autosave && self.unsaved() { " •" } else { "" }
+            if self.path.is_some() && !self.autosave && self.unsaved() { " •" } else { "" },
+            update::CURRENT
         );
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
@@ -2336,8 +2571,8 @@ fn install_fonts(ctx: &egui::Context) {
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
     };
-    add(&mut fonts, "plex", include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"));
-    add(&mut fonts, "plex-bold", include_bytes!("../assets/fonts/IBMPlexSans-Bold.ttf"));
+    add(&mut fonts, "plex", image::FONT_REGULAR);
+    add(&mut fonts, "plex-bold", image::FONT_BOLD);
     add(&mut fonts, "plex-mono", include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"));
 
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();

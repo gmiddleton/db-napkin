@@ -5,8 +5,12 @@ mod app;
 mod doc;
 mod editor;
 mod export;
+mod image;
+mod lines;
 mod mermaid;
+mod names;
 mod sheet;
+mod sql;
 mod update;
 
 use std::path::PathBuf;

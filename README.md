@@ -13,10 +13,13 @@ A quick, native scratchpad for sketching database designs: the digital version o
 | --- | --- |
 | **Debian / Ubuntu** | [db-napkin_amd64.deb](https://github.com/gmiddleton/db-napkin/releases/latest/download/db-napkin_amd64.deb), then `sudo apt install ./db-napkin_amd64.deb` |
 | **macOS** (Apple Silicon and Intel) | [DB-Napkin.dmg](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.dmg), then drag DB Napkin to Applications |
+| **Windows** (64-bit) | [DB-Napkin.exe](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.exe): just run it, there is nothing to install |
 
 The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
 
 The Mac app isn't signed with an Apple Developer ID, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+The Windows program isn't signed either, so the first time you run it Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**.
 
 Every build is also available from the [Actions tab](https://github.com/gmiddleton/db-napkin/actions/workflows/build.yml), on each run's summary page.
 
@@ -27,10 +30,19 @@ Every build is also available from the [Actions tab](https://github.com/gmiddlet
 1. Type the table's column names across a row, and a row or two of example data underneath if you like. A name in the cell above makes a good table title.
 2. Select the cells and press **Make table** (`Ctrl`/`⌘` + `T`). With one cell selected, it uses the filled block around it. The first row becomes the coloured header; pick another colour from the swatches.
 3. To connect two columns, click one (any cell in the column will do), press **Connect** (`Ctrl`/`⌘` + `L`), then click the other. The line runs from header to header. A table can have as many connections as you need. **Remove links** removes the lines attached to the selected columns.
-4. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
-5. To move a table, drag it by its outer border (the cursor turns into a hand), or hold `Alt` (`⌥` on a Mac) and drag it from anywhere inside. Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
+4. To mark a table's primary key, select the column and choose **Table → Primary key** (`Ctrl`/`⌘` + `K`). The column's name is underlined. Select several columns for a key made of more than one.
+5. To show which side of a connection is the "many" side, select the column at that end and choose **Links → Many on this side**. The line ends in a crow's foot there, instead of a dot.
+6. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
+7. To move a table, drag it by its outer border (the cursor turns into a hand), or hold `Alt` (`⌥` on a Mac) and drag it from anywhere inside. Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
 
 ![Connecting fact_sales.store_key to dim_store.store_key: a dashed preview line runs between the two column headers](docs/connecting.png)
+
+### Changing a table
+
+- **Typing next to a table extends it.** Type in the cell just right of a table to add a column, or just below it to add a row. If you meant to write beside the table instead, Undo puts the table back and keeps what you typed.
+- **Table → Insert column / Insert row** adds empty columns or rows inside the table, on either side of the selection. Select several cells to insert that many. **Delete column** and **Delete row** take them out. The rest of the table closes up, and its connections follow their columns. Right-clicking a cell opens the same menu.
+- A table only grows into empty space. If something is in the way, DB Napkin says so; move the table (or what's next to it) first.
+- **Table → Remove table** turns it back into plain cells and keeps the text.
 
 Zoom works like LibreOffice Calc: −/+, `Ctrl`/`⌘` + `=`/`-`/`0`, `Ctrl`/`⌘` + scroll or a trackpad pinch all step through fixed zoom levels, keeping the top-left cell in place. Drag a column header's edge to widen it.
 
@@ -38,13 +50,15 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
 
 ## Saving
 
-- **New**, **Open…** and **Save** (`Ctrl`/`⌘` + `N` / `O` / `S`; **Save as** is `Shift` + `Ctrl`/`⌘` + `S`). Sketches are `.napkin` files: readable JSON, so they diff well in Git.
+- **New**, **Open** and **Save** (`Ctrl`/`⌘` + `N` / `O` / `S`; **Save as** is `Shift` + `Ctrl`/`⌘` + `S`). Sketches are `.napkin` files: readable JSON, so they diff well in Git. The **Open** menu also lists the napkins you had open lately.
+- **Open** also takes a `.sql` file of `CREATE TABLE` statements, and lays its tables out on a new napkin: column names and types in the headers, primary keys underlined, foreign keys connected. See [SQL](#sql) below.
 - **Autosave** is the checkbox next to Save, on by default:
   - Once a napkin has a file, changes are written to it about a second after you stop typing.
   - A napkin you haven't saved yet is kept anyway, and DB Napkin reopens it next time you start it.
   - With autosave off, DB Napkin asks before discarding unsaved changes.
+- **Export… → Image** saves a picture of the napkin as a `.png`, or as an `.svg` that stays sharp at any size: the tables, text and connections as you drew them, on white and without the grid. **Copy as image** puts the same picture on the clipboard, to paste into a document, chat or slide.
 - **Export… → Excel file** (`Ctrl`/`⌘` + `E`) writes an .xlsx with the bold text, table colours and column widths. Connections aren't exported.
-- **Export… → Copy as Mermaid diagram** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/) diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. It's exactly what's on the napkin: each table's name and column names, and a line for each connection labelled with the column it joins on. The example above comes out as:
+- **Export… → Copy as Mermaid diagram** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/) diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. It's exactly what's on the napkin: each table's name and column names, and a line for each connection labelled with the column it joins on. Primary keys are marked `PK`, and a connection with a "many" side is written `"*" -- "1"`. The example above comes out as:
 
   ```mermaid
   classDiagram
@@ -79,13 +93,38 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   ```
 - Copy pastes into docs and chat as a table, with header colours; paste accepts tab-separated text from spreadsheets. Pasting within the napkin keeps the colours, bold and connections: copy a table (or just a coloured header cell) and paste it elsewhere to duplicate it.
 
+## SQL
+
+**Export… → Copy as SQL** copies the tables as `CREATE TABLE` statements, ready to paste into a database tool:
+
+```sql
+CREATE TABLE users (
+    id integer PRIMARY KEY,
+    email text
+);
+
+CREATE TABLE orders (
+    id integer PRIMARY KEY,
+    user_id integer,
+    total numeric(10, 2),
+    FOREIGN KEY (user_id) REFERENCES users (id)
+);
+```
+
+- **Types.** Write a column's type after a colon in its header, such as `total: numeric(10, 2)`. Without one, the type is guessed from the example rows underneath: whole numbers are `integer`, `2.50` is `numeric`, `2025-01-01` is a `date`, `true`/`false` is `boolean`, and anything else is `text`. A column with no examples takes the type of the column it's connected to.
+- **Primary keys** are the columns marked with **Table → Primary key**.
+- **Foreign keys** come from the connections. The "many" end is the foreign key. If neither end is marked, the foreign key is the end that isn't a primary key, or else the column you started the connection from.
+- Names are made safe for SQL: `order items` becomes `order_items`, and a word SQL reserves, such as `order`, is quoted.
+
+Going the other way, **Open** a `.sql` file to turn its `CREATE TABLE` statements into a napkin. It reads column names and types, primary keys and foreign keys (including ones added with `ALTER TABLE`), and ignores everything else, such as indexes and inserts. The new napkin isn't saved anywhere until you save it.
+
 ## Updates
 
 When DB Napkin starts, it asks GitHub whether there's a newer release. That's one small request to `api.github.com`; nothing about you or your napkins is sent. If there is a newer version, a bar appears above the toolbar with **Update now**:
 
 - **Debian / Ubuntu** (installed from the .deb): downloads the new package and installs it with apt. Your desktop asks for your password, as for any system update.
 - **macOS** (the app in Applications): downloads the new version and replaces the app.
-- **Anything else** (for example built from source): opens the release page.
+- **Windows, and anything else** (for example built from source): opens the release page, where you download the new version.
 
 Then **Restart now** reopens what you were working on in the new version. If anything goes wrong, the bar says why and links to the download page.
 
@@ -104,7 +143,9 @@ To turn the check off, set `"check_updates": false` in `settings.json` (in `~/.l
 | `Ctrl`/`⌘` + `Home`, `Ctrl`/`⌘` + `End` | Go to A1, go to the last cell in use |
 | `Delete` / `Backspace` | Clears the selected cells, and removes any table selected whole, including its name if it has one (with its connections) |
 | `Ctrl`/`⌘` + `T` | Make table |
+| `Ctrl`/`⌘` + `K` | Mark the selected columns as the primary key, or unmark them |
 | `Ctrl`/`⌘` + `L` | Connect the selected column to the next one you click |
+| Right-click | The Table menu: insert or delete columns and rows |
 | `Alt`/`⌥` + arrows | Move the selected table one cell |
 | `Alt`/`⌥` + drag | Move a table from anywhere inside it |
 | `Ctrl`/`⌘` + `Shift` + `M` | Copy the tables and connections as a Mermaid diagram |
@@ -138,18 +179,24 @@ macOS disk image (on a Mac, with the Xcode command line tools):
 ./scripts/build-mac.sh
 ```
 
-GitHub Actions builds both packages for every push and pull request. To publish a release, bump `version` in `Cargo.toml` and push to `main`.
+On Windows, `cargo build --release` makes `target\release\db-napkin.exe`, which runs on its own.
+
+GitHub Actions builds all three for every push and pull request. To publish a release, bump `version` in `Cargo.toml` and push to `main`.
 
 ## How it's built
 
-Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 MB, drawn on the GPU, with no web engine. Excel export uses [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter).
+Rust with [egui](https://github.com/emilk/egui): one native binary of about 25 MB, drawn on the GPU, with no web engine. Excel export uses [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter), and PNG export draws the SVG with [resvg](https://github.com/linebender/resvg).
 
-- `src/sheet.rs`: cells, bold, tables and connections (no UI)
+- `src/sheet.rs`: cells, bold, tables, keys and connections (no UI)
 - `src/app.rs`: the window, grid, toolbar and keyboard
 - `src/editor.rs`: typing inside a cell
 - `src/doc.rs`: `.napkin` files, autosave session and settings
 - `src/export.rs`: Excel export
 - `src/mermaid.rs`: Copy as Mermaid diagram
+- `src/sql.rs`: Copy as SQL, and opening `.sql` files
+- `src/image.rs`: PNG and SVG export
+- `src/lines.rs`: where the connection lines run
+- `src/names.rs`: table and column names for the exports
 - `src/update.rs`: the update check and installer
 - `assets/`: IBM Plex fonts (SIL Open Font License) and the icon
 - `docs/`: README images and an example napkin

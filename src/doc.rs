@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::sheet::{Pos, Rect, Sheet, Table, COLS, ROWS, TABLE_COLORS};
+use crate::sheet::{Link, Pos, Rect, Sheet, Table, COLS, ROWS, TABLE_COLORS};
 
 pub const EXTENSION: &str = "napkin";
-const FORMAT_VERSION: u32 = 1;
+/// Version 2 added primary keys and "many" ends. A napkin that uses neither
+/// is still written as version 1, so older versions of Napkin can open it.
+const FORMAT_VERSION: u32 = 2;
 
 /// A napkin as stored on disk (JSON).
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -25,6 +27,12 @@ pub struct DocFile {
     pub tables: Vec<TableFile>,
     #[serde(default)]
     pub links: Vec<[(usize, usize); 2]>,
+    /// For each line, whether its two ends are "many" ends. Empty when none are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub many: Vec<[bool; 2]>,
+    /// Header cells of primary key columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<(usize, usize)>,
     #[serde(default)]
     pub col_widths: Vec<f32>,
     #[serde(default)]
@@ -60,8 +68,15 @@ impl Doc {
         cells.sort();
         let mut bold: Vec<_> = self.sheet.bold.iter().copied().collect();
         bold.sort();
+        let mut keys: Vec<_> = self.sheet.keys.iter().copied().filter(|&p| self.sheet.is_key(p)).collect();
+        keys.sort();
+        let many: Vec<[bool; 2]> = if self.sheet.links.iter().any(|l| l.many != (false, false)) {
+            self.sheet.links.iter().map(|l| [l.many.0, l.many.1]).collect()
+        } else {
+            Vec::new()
+        };
         DocFile {
-            napkin: FORMAT_VERSION,
+            napkin: if keys.is_empty() && many.is_empty() { 1 } else { FORMAT_VERSION },
             cells,
             bold,
             tables: self
@@ -70,7 +85,9 @@ impl Doc {
                 .iter()
                 .map(|t| TableFile { r1: t.rect.r1, c1: t.rect.c1, r2: t.rect.r2, c2: t.rect.c2, color: t.color })
                 .collect(),
-            links: self.sheet.links.iter().map(|&(a, b)| [a, b]).collect(),
+            links: self.sheet.links.iter().map(|l| [l.a, l.b]).collect(),
+            many,
+            keys,
             col_widths: self.col_widths.clone(),
             zoom: Some(self.zoom),
             next_color: self.sheet.next_color,
@@ -92,7 +109,15 @@ impl Doc {
             .filter(|t| t.r1 <= t.r2 && t.c1 <= t.c2 && in_sheet((t.r2, t.c2)))
             .map(|t| Table { rect: Rect { r1: t.r1, c1: t.c1, r2: t.r2, c2: t.c2 }, color: t.color % TABLE_COLORS.len() })
             .collect();
-        sheet.links = f.links.into_iter().filter(|[a, b]| in_sheet(*a) && in_sheet(*b) && a != b).map(|[a, b]| (a, b)).collect();
+        let many = f.many;
+        sheet.links = f
+            .links
+            .into_iter()
+            .enumerate()
+            .filter(|(_, [a, b])| in_sheet(*a) && in_sheet(*b) && a != b)
+            .map(|(i, [a, b])| Link { a, b, many: many.get(i).map_or((false, false), |m| (m[0], m[1])) })
+            .collect();
+        sheet.keys = f.keys.into_iter().filter(|&p| sheet.is_header(p)).collect();
         sheet.next_color = f.next_color;
         let mut col_widths: Vec<f32> =
             f.col_widths.into_iter().map(|w| if w.is_finite() { w.clamp(36.0, 2000.0) } else { default_col_width }).collect();
@@ -143,6 +168,9 @@ pub struct Settings {
     /// Look for a newer release on startup.
     #[serde(default = "yes")]
     pub check_updates: bool,
+    /// Napkins opened or saved lately, newest first, for the Recent menu.
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -151,7 +179,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { autosave: true, check_updates: true }
+        Settings { autosave: true, check_updates: true, recent: Vec::new() }
     }
 }
 
@@ -206,6 +234,9 @@ mod tests {
         sheet.bold.insert((1, 1));
         sheet.make_table(Rect { r1: 2, c1: 1, r2: 4, c2: 3 });
         sheet.add_link((2, 1), (9, 5));
+        assert_eq!(Doc { sheet: sheet.clone(), col_widths: vec![], zoom: 1.0 }.to_file().napkin, 1);
+        sheet.links[0].many = (false, true);
+        sheet.set_keys(&[(2, 1)], true);
         let mut col_widths = vec![120.0; COLS];
         col_widths[1] = 180.0;
         let doc = Doc { sheet, col_widths, zoom: 1.25 };
@@ -215,6 +246,7 @@ mod tests {
         let back = load(&path, 120.0).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(back, doc);
+        assert_eq!(doc.to_file().napkin, 2);
     }
 
     #[test]
@@ -239,7 +271,7 @@ mod tests {
         let doc = load(&path, 120.0).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(doc.sheet.cells.len(), 1);
-        assert_eq!(doc.sheet.links, vec![((0, 0), (1, 1))]);
+        assert_eq!(doc.sheet.links, vec![Link::new((0, 0), (1, 1))]);
         assert_eq!(doc.col_widths.len(), COLS);
         assert_eq!(doc.col_widths[0], 50.0);
         assert_eq!(doc.zoom, 1.0);
