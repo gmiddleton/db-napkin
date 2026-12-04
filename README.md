@@ -185,7 +185,7 @@ GitHub Actions builds all three for every push and pull request. To publish a re
 
 ## How it's built
 
-Rust with [egui](https://github.com/emilk/egui): one native binary of about 15 MB, drawn on the GPU, with no web engine. Excel export uses [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter), and PNG export draws the SVG with [resvg](https://github.com/linebender/resvg).
+Rust with [egui](https://github.com/emilk/egui): one native binary of about 25 MB, drawn on the GPU, with no web engine. Excel export uses [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter), and PNG export draws the SVG with [resvg](https://github.com/linebender/resvg).
 
 - `src/sheet.rs`: cells, bold, tables, keys and connections (no UI)
 - `src/app.rs`: the window, grid, toolbar and keyboard
