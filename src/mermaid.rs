@@ -3,8 +3,9 @@
 //! ends appear only where they were marked.
 //!
 //! Mermaid's ER diagram needs a type for every column, so this uses its
-//! class diagram instead: each table is a box listing its column names, and
-//! each connection is a line labelled with the columns it joins.
+//! class diagram instead: each table is a box listing its columns, and
+//! each connection is a line labelled with the columns it joins. A column's
+//! type is shown, in capitals, only where one is written in its header.
 
 use crate::names::{columns, split_header, table_names};
 use crate::sheet::{Pos, Sheet};
@@ -33,10 +34,18 @@ pub struct ModelLink {
     pub many: (bool, bool),
 }
 
+/// A type as the diagram shows it: capitals, with any size or other
+/// punctuation Mermaid would misread taken off ("numeric(10, 2)" is NUMERIC).
+fn shown_type(ty: &str) -> String {
+    let base = ty.split('(').next().unwrap_or("");
+    let clean: String = base.chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '_')).collect();
+    clean.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase()
+}
+
 pub fn to_model(sheet: &Sheet) -> Model {
     let names = table_names(sheet);
-    // A primary key is marked PK; types are left out, as Mermaid reads
-    // brackets in them (numeric(10, 2)) as a method.
+    // A column reads "name TYPE PK". A size is left off the type, as Mermaid
+    // reads brackets in it (numeric(10, 2)) as a method.
     let tables = sheet
         .tables
         .iter()
@@ -45,7 +54,17 @@ pub fn to_model(sheet: &Sheet) -> Model {
             name,
             members: columns(sheet, t)
                 .into_iter()
-                .map(|c| if c.key { format!("{} PK", c.name) } else { c.name })
+                .map(|c| {
+                    let mut member = c.name;
+                    if let Some(ty) = c.ty.as_deref().map(shown_type).filter(|t| !t.is_empty()) {
+                        member.push(' ');
+                        member.push_str(&ty);
+                    }
+                    if c.key {
+                        member.push_str(" PK");
+                    }
+                    member
+                })
                 .collect(),
         })
         .collect();
@@ -137,6 +156,15 @@ mod tests {
     }
 
     #[test]
+    fn types_are_in_capitals_without_sizes() {
+        assert_eq!(shown_type("integer"), "INTEGER");
+        assert_eq!(shown_type("numeric(10, 2)"), "NUMERIC");
+        assert_eq!(shown_type("varchar (255)"), "VARCHAR");
+        assert_eq!(shown_type("double  precision"), "DOUBLE PRECISION");
+        assert_eq!(shown_type("integer[]"), "INTEGER");
+    }
+
+    #[test]
     fn names_are_made_unique() {
         let mut s = Sheet::default();
         s.set((0, 0), "users");
@@ -162,7 +190,8 @@ mod tests {
         s.add_link((1, 3), (1, 0));
         s.links[0].many = (true, false);
         let (text, _, _) = to_mermaid(&s);
-        assert!(text.contains("class users {\n        id PK\n    }"));
+        assert!(text.contains("class users {\n        id INTEGER PK\n    }"));
+        assert!(text.contains("class orders {\n        user_id INTEGER\n    }"));
         assert!(text.contains("    orders \"*\" -- \"1\" users : user_id = id\n"));
     }
 }
