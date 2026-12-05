@@ -23,7 +23,7 @@ fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-512.png")).ok();
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title(app::APP_NAME)
-        .with_app_id("db-napkin")
+        .with_app_id(app::APP_ID)
         .with_inner_size([1280.0, 820.0])
         .with_min_inner_size([640.0, 400.0]);
     if let Some(icon) = icon {

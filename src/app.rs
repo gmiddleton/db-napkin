@@ -37,6 +37,9 @@ const UNDO_LIMIT: usize = 300;
 /// Seconds of quiet before autosave writes.
 const AUTOSAVE_DELAY: f64 = 0.8;
 pub const APP_NAME: &str = "DB Napkin";
+/// The desktop ID: the window's app ID, and the name of the .desktop file,
+/// icon and AppStream metadata, as Flathub and the Snap Store expect.
+pub const APP_ID: &str = "io.github.gmiddleton.DBNapkin";
 /// How many recently opened napkins the Recent menu lists.
 const RECENT_FILES: usize = 8;
 
@@ -449,7 +452,9 @@ impl NapkinApp {
         // Look for a newer release in the background; the bar appears if
         // there is one. DB_NAPKIN_UPDATE_URL points the check elsewhere (for
         // testing); DB_NAPKIN_NO_UPDATE_CHECK or the setting turns it off.
-        if Settings::load().check_updates && std::env::var_os("DB_NAPKIN_NO_UPDATE_CHECK").is_none() {
+        // Flatpaks and snaps are updated by their store instead.
+        let store = app.update_method == Method::Store;
+        if !store && Settings::load().check_updates && std::env::var_os("DB_NAPKIN_NO_UPDATE_CHECK").is_none() {
             let (state, ctx) = (app.update.clone(), ctx.clone());
             let api = std::env::var("DB_NAPKIN_UPDATE_URL").unwrap_or_else(|_| update::RELEASES_API.to_string());
             std::thread::spawn(move || {
@@ -2158,7 +2163,7 @@ impl NapkinApp {
                 match &method {
                     Method::Deb => update::install_deb(&file),
                     Method::MacApp(bundle) => update::install_mac(&file, bundle),
-                    Method::Browser => Ok(()),
+                    Method::Store | Method::Browser => Ok(()),
                 }
             });
             let _ = std::fs::remove_dir_all(&dir);

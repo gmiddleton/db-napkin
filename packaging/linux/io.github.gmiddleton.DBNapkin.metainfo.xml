@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres (GNOME Software, KDE Discover, Flathub, the Snap
+     Store) show about DB Napkin. Each release adds an entry to <releases>,
+     newest first; CI checks the first one matches Cargo.toml. -->
+<component type="desktop-application">
+  <id>io.github.gmiddleton.DBNapkin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>DB Napkin</name>
+  <summary>Sketch database tables and the links between them</summary>
+  <developer id="io.github.gmiddleton">
+    <name>Graham Middleton</name>
+  </developer>
+
+  <description>
+    <p>
+      DB Napkin is a quick scratchpad for sketching database designs: the digital version of drawing tables on a napkin during a meeting. Type column names into a grid, turn them into tables, and connect related columns, such as a foreign key and the key it references. It opens instantly and saves as you go.
+    </p>
+    <ul>
+      <li>Turn a block of cells into a table with one key, and pick its colour</li>
+      <li>Connect columns, mark primary keys and the “many” side of a link</li>
+      <li>Move tables, and insert or delete their columns and rows</li>
+      <li>See a live Mermaid diagram of the tables as you work</li>
+      <li>Open SQL CREATE TABLE statements, and copy a sketch as SQL or Mermaid</li>
+      <li>Export to PNG, SVG or an Excel file</li>
+    </ul>
+    <p>
+      Sketches are saved as readable JSON .napkin files, so they work well in Git.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.gmiddleton.DBNapkin.desktop</launchable>
+  <provides>
+    <binary>db-napkin</binary>
+    <mediatype>application/x-db-napkin</mediatype>
+  </provides>
+
+  <url type="homepage">https://github.com/gmiddleton/db-napkin</url>
+  <url type="bugtracker">https://github.com/gmiddleton/db-napkin/issues</url>
+  <url type="vcs-browser">https://github.com/gmiddleton/db-napkin</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A star schema: four dimension tables connected to a fact table</caption>
+      <image>https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/schema.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Connecting two columns</caption>
+      <image>https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/connecting.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#d9e2ec</color>
+    <color type="primary" scheme_preference="dark">#3b4a5a</color>
+  </branding>
+
+  <content_rating type="oars-1.1" />
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <releases>
+    <release version="2.11.0" date="2026-12-05">
+      <description>
+        <p>DB Napkin can be installed from its own apt repository, and is ready for Flathub and the Snap Store.</p>
+      </description>
+    </release>
+    <release version="2.10.0" date="2026-12-05">
+      <description>
+        <p>The Mermaid preview draws the diagram, and shows each column's type.</p>
+      </description>
+    </release>
+    <release version="2.9.0" date="2026-12-05">
+      <description>
+        <p>A data type menu on column headers.</p>
+      </description>
+    </release>
+    <release version="2.8.0" date="2026-12-04">
+      <description>
+        <p>Growing tables, primary keys, SQL import and export, image export, and a Windows build.</p>
+      </description>
+    </release>
+  </releases>
+</component>

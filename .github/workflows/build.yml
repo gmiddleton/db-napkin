@@ -1,8 +1,8 @@
 name: Build
 
 # Every push and pull request: run the tests and build the Debian package,
-# the macOS app and the Windows program (downloadable from the run's summary
-# page).
+# the snap, the macOS app and the Windows program (downloadable from the
+# run's summary page).
 # Pushes to main: when the version in Cargo.toml has no release yet, publish
 # one with all three. To release, bump the version and push. Then the apt
 # repository on GitHub Pages is rebuilt with that release's .deb (see
@@ -40,6 +40,19 @@ jobs:
         with:
           name: db-napkin-linux
           path: dist/*.deb
+
+  # Checks snap/snapcraft.yaml builds. The Snap Store builds its own copy
+  # (see docs/flathub-and-snap.md); this one is for trying out.
+  snap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: snapcore/action-build@v1
+        id: snap
+      - uses: actions/upload-artifact@v7
+        with:
+          name: db-napkin-snap
+          path: ${{ steps.snap.outputs.snap }}
 
   mac:
     runs-on: macos-latest
