@@ -1,0 +1,55 @@
+# Snap of DB Napkin, for the Snap Store and Ubuntu's App Center.
+# The store's build service (snapcraft.io/build) builds it from this file on
+# every push to main; locally, run `snapcraft` (it builds in a container).
+name: db-napkin
+base: core24
+adopt-info: db-napkin # version, title, summary and description: see the part
+grade: stable
+confinement: strict
+license: MIT
+icon: assets/icon-512.png
+website: https://github.com/gmiddleton/db-napkin
+source-code: https://github.com/gmiddleton/db-napkin
+issues: https://github.com/gmiddleton/db-napkin/issues
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  db-napkin:
+    command: bin/db-napkin
+    # GTK, the graphics libraries and the desktop portals, from the shared
+    # GNOME platform snap. It also connects the window and GPU plugs.
+    extensions: [gnome]
+    common-id: io.github.gmiddleton.DBNapkin
+    desktop: usr/share/applications/io.github.gmiddleton.DBNapkin.desktop
+    # Napkins you open by path (from the file manager, the command line or
+    # the recent list) rather than through the file dialog.
+    plugs: [home, removable-media]
+
+parts:
+  db-napkin:
+    # Built like the .deb: Ubuntu's own Rust is too old, so install the
+    # current stable one with rustup, then build with cargo.
+    plugin: nil
+    source: .
+    build-packages: [build-essential, ca-certificates, curl]
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+    override-build: |
+      if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      fi
+      "$HOME/.cargo/bin/cargo" build --release --locked
+      install -Dm755 target/release/db-napkin "$CRAFT_PART_INSTALL/bin/db-napkin"
+      id=io.github.gmiddleton.DBNapkin
+      # snapd only keeps an icon given as a path inside the snap.
+      install -Dm644 packaging/linux/$id.desktop "$CRAFT_PART_INSTALL/usr/share/applications/$id.desktop"
+      sed -i "s|^Icon=.*|Icon=\${SNAP}/usr/share/icons/hicolor/512x512/apps/$id.png|" \
+        "$CRAFT_PART_INSTALL/usr/share/applications/$id.desktop"
+      install -Dm644 packaging/linux/$id.metainfo.xml "$CRAFT_PART_INSTALL/usr/share/metainfo/$id.metainfo.xml"
+      install -Dm644 packaging/linux/$id.xml "$CRAFT_PART_INSTALL/usr/share/mime/packages/$id.xml"
+      install -Dm644 assets/icon-512.png "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/$id.png"
+    parse-info: [usr/share/metainfo/io.github.gmiddleton.DBNapkin.metainfo.xml]

@@ -11,3 +11,4 @@
 ## Pull requests
 
 - Every pull request bumps the version in `Cargo.toml` (and `Cargo.lock`), so merging it publishes a release that the app's update check picks up. A patch bump for fixes, a minor bump for new features.
+- It also adds a `<release>` entry for the new version at the top of `packaging/linux/io.github.gmiddleton.DBNapkin.metainfo.xml`, with a one-sentence description: Flathub, the Snap Store and other software centres show it. A test checks that the first entry matches `Cargo.toml`.

@@ -1,0 +1,49 @@
+# Flatpak build of DB Napkin. scripts/build-flatpak.sh builds it from this
+# checkout. The copy submitted to Flathub is the same, except that its first
+# source is the release's git tag rather than this directory.
+id: io.github.gmiddleton.DBNapkin
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: db-napkin
+finish-args:
+  # A GPU-drawn window. Files are opened and saved through the desktop's
+  # file dialog (the portal), so no access to your files is needed, and
+  # Flathub keeps it up to date, so it makes no network requests.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/db-napkin/cargo
+    CARGO_NET_OFFLINE: 'true'
+modules:
+  - name: db-napkin
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/db-napkin /app/bin/db-napkin
+      - install -Dm644 packaging/linux/${FLATPAK_ID}.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 packaging/linux/${FLATPAK_ID}.metainfo.xml /app/share/metainfo/${FLATPAK_ID}.metainfo.xml
+      - install -Dm644 packaging/linux/${FLATPAK_ID}.xml /app/share/mime/packages/${FLATPAK_ID}.xml
+      - install -Dm644 assets/icon-512.png /app/share/icons/hicolor/512x512/apps/${FLATPAK_ID}.png
+    sources:
+      # On Flathub:
+      #   - type: git
+      #     url: https://github.com/gmiddleton/db-napkin.git
+      #     tag: v<version>
+      #     commit: <the tag's commit>
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - .flatpak-builder
+          - .git
+      # Every crate in Cargo.lock, made by scripts/flatpak-cargo-sources.py, since
+      # Flatpak builds have no network.
+      - cargo-sources.json

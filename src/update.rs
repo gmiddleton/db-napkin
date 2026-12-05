@@ -3,7 +3,8 @@
 //! The check runs on a background thread and never blocks the app. Where
 //! DB Napkin was installed from its .deb (Linux) or is a normal .app (macOS),
 //! "Update now" downloads and installs the new version in place; otherwise
-//! (on Windows, or when built from source) it opens the release page.
+//! (on Windows, or when built from source) it opens the release page. A
+//! Flatpak or snap is kept up to date by its store, so it doesn't check.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,8 @@ pub enum Method {
     Deb,
     /// A macOS app bundle at this path: replace it with the one in the .dmg.
     MacApp(PathBuf),
+    /// A Flatpak or a snap: the store updates it, so there's no check.
+    Store,
     /// Anything else (e.g. built from source): open the release page.
     Browser,
 }
@@ -147,6 +150,9 @@ fn is_root() -> bool {
 /// Works out how this copy of DB Napkin can be updated.
 pub fn install_method() -> Method {
     let Ok(exe) = std::env::current_exe() else { return Method::Browser };
+    if cfg!(target_os = "linux") && from_store(&exe, std::env::var_os("SNAP").map(PathBuf::from).as_deref(), Path::new("/.flatpak-info").exists()) {
+        return Method::Store;
+    }
     if cfg!(target_os = "linux") && asset_name().is_some() {
         let from_deb = exe.canonicalize().ok().as_deref() == Some(Path::new("/usr/bin/db-napkin"))
             && run(Command::new("dpkg-query").args(["-W", "db-napkin"])).is_ok_and(|o| o.status.success());
@@ -169,6 +175,13 @@ pub fn install_method() -> Method {
         }
     }
     Method::Browser
+}
+
+/// Whether this copy is a Flatpak (the sandbox has /.flatpak-info) or a snap
+/// (it runs from inside $SNAP). Other apps' snaps can pass $SNAP on to
+/// programs they start, so the variable alone isn't enough.
+fn from_store(exe: &Path, snap: Option<&Path>, flatpak_info: bool) -> bool {
+    flatpak_info || snap.is_some_and(|dir| !dir.as_os_str().is_empty() && exe.starts_with(dir))
 }
 
 /// Installs a downloaded .deb with apt, asking for the password through the
@@ -238,7 +251,7 @@ pub fn relaunch(method: &Method, file: Option<&Path>) {
             }
             c
         }
-        Method::Browser => return,
+        Method::Store | Method::Browser => return,
     };
     if let Some(f) = file {
         cmd.arg(f);
@@ -292,4 +305,25 @@ mod tests {
         assert_eq!(parse_release(json, Some("other.zip")).unwrap().asset, None);
         assert!(parse_release("{}", None).is_none());
     }
+
+    #[test]
+    fn recognises_flatpaks_and_snaps() {
+        let snap = Path::new("/snap/db-napkin/42");
+        assert!(from_store(Path::new("/app/bin/db-napkin"), None, true));
+        assert!(from_store(&snap.join("bin/db-napkin"), Some(snap), false));
+        // Started from another app's snap, such as a terminal in a snapped editor.
+        assert!(!from_store(Path::new("/usr/bin/db-napkin"), Some(Path::new("/snap/code/180")), false));
+        assert!(!from_store(Path::new("/usr/bin/db-napkin"), Some(Path::new("")), false));
+        assert!(!from_store(Path::new("/usr/bin/db-napkin"), None, false));
+    }
+
+
+    #[test]
+    fn appstream_lists_this_release_first() {
+        // Software centres show the newest <release>; each version needs one.
+        let metainfo = include_str!("../packaging/linux/io.github.gmiddleton.DBNapkin.metainfo.xml");
+        let first = metainfo.split("<release version=\"").nth(1).and_then(|r| r.split('"').next());
+        assert_eq!(first, Some(CURRENT), "add a <release> for {CURRENT} to the top of the metainfo's <releases>");
+    }
+
 }
