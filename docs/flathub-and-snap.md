@@ -21,7 +21,7 @@ The recipe is `snap/snapcraft.yaml`.
    sudo snap install db-napkin --edge
    ```
 
-5. **Fill in the listing** at <https://snapcraft.io/db-napkin/listing>: category **Development**, screenshots (the ones in `docs/` will do), and the contact link. Then make it public.
+5. **Fill in the listing** at <https://snapcraft.io/db-napkin/listing>: category **Development**, screenshots (use the ones in `docs/screenshots/`), and the contact link. Then make it public.
 6. **Release to stable:** on <https://snapcraft.io/db-napkin/releases>, promote the edge build to **stable**. It then shows up in the App Center's search (allow a few hours) and installs with `sudo snap install db-napkin`.
 
 For each later release, promote the new edge build to stable. Strict confinement and the `home` and `removable-media` plugs are approved automatically; no manual review is needed.

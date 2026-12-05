@@ -42,12 +42,16 @@
 
   <screenshots>
     <screenshot type="default">
-      <caption>A star schema: four dimension tables connected to a fact table</caption>
-      <image>https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/schema.png</image>
+      <caption>A bookshop schema opened from SQL, with its Mermaid diagram</caption>
+      <image type="source" width="2560" height="1640">https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/screenshots/schema.png</image>
     </screenshot>
     <screenshot>
-      <caption>Connecting two columns</caption>
-      <image>https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/connecting.png</image>
+      <caption>Connecting a column to the key it references</caption>
+      <image type="source" width="2560" height="1640">https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/screenshots/connecting.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The Mermaid text, ready to paste into documentation</caption>
+      <image type="source" width="2560" height="1640">https://raw.githubusercontent.com/gmiddleton/db-napkin/main/docs/screenshots/mermaid.png</image>
     </screenshot>
   </screenshots>
 

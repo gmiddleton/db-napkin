@@ -133,7 +133,7 @@ CREATE TABLE orders (
 - **Foreign keys** come from the connections. The "many" end is the foreign key. If neither end is marked, the foreign key is the end that isn't a primary key, or else the column you started the connection from.
 - Names are made safe for SQL: `order items` becomes `order_items`, and a word SQL reserves, such as `order`, is quoted.
 
-Going the other way, **Open** a `.sql` file to turn its `CREATE TABLE` statements into a napkin. It reads column names and types, primary keys and foreign keys (including ones added with `ALTER TABLE`), and ignores everything else, such as indexes and inserts. The new napkin isn't saved anywhere until you save it.
+Going the other way, **Open** a `.sql` file to turn its `CREATE TABLE` statements into a napkin. It reads column names and types, primary keys and foreign keys (including ones added with `ALTER TABLE`), and ignores everything else, such as indexes and inserts. The new napkin isn't saved anywhere until you save it. Try it with [docs/examples/bookshop.sql](docs/examples/bookshop.sql).
 
 ## Updates
 
