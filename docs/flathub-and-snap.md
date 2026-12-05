@@ -4,9 +4,9 @@ DB Napkin is ready to publish on Flathub (Flatpak) and the Snap Store, which als
 
 Both builds run from source. Both stores keep the app up to date themselves, so a Flatpak or snap copy doesn't check GitHub for updates and shows no update bar (see `install_method` in `src/update.rs`).
 
-What the stores show comes from `packaging/linux/io.github.gmiddleton.DBNapkin.metainfo.xml`: the description, screenshots and release notes. Each release adds a `<release>` entry at the top (`cargo test` checks it).
+What the stores show comes from `packaging/linux/io.github.gmiddleton.db-napkin.metainfo.xml`: the description, screenshots and release notes. Each release adds a `<release>` entry at the top (`cargo test` checks it).
 
-The app ID is `io.github.gmiddleton.DBNapkin`. It names the window, the .desktop file, the icon and the metadata, and Flathub can't change it after publishing.
+The app ID is `io.github.gmiddleton.db-napkin`. It names the window, the .desktop file, the icon and the metadata, and Flathub can't change it after publishing. Flathub requires an `io.github.<user>.<repo>` ID to name the real repository (`github.com/gmiddleton/db-napkin`), which its linter checks.
 
 ## Snap Store (and Ubuntu's App Center)
 
@@ -37,20 +37,20 @@ To build it yourself, install `snapcraft` and run `snapcraft pack` in the reposi
 
 ## Flathub
 
-The manifest is `packaging/flatpak/io.github.gmiddleton.DBNapkin.yml`. Flathub keeps its own copy in a repository of its own, built from a release's git tag.
+The manifest is `packaging/flatpak/io.github.gmiddleton.db-napkin.yml`. Flathub keeps its own copy in a repository of its own, built from a release's git tag.
 
 Before submitting, build and try it locally:
 
 ```bash
 ./scripts/build-flatpak.sh
-flatpak run io.github.gmiddleton.DBNapkin
+flatpak run io.github.gmiddleton.db-napkin
 ```
 
 Then check it with Flathub's linter:
 
 ```bash
 flatpak install -y flathub org.flatpak.Builder
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.gmiddleton.DBNapkin.yml
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.gmiddleton.db-napkin.yml
 ```
 
 ### Submitting
@@ -58,7 +58,7 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packagin
 1. **Release first.** Flathub builds a tagged release, so the version you submit must be on GitHub's releases page.
 2. **Fork** <https://github.com/flathub/flathub>, and make a branch from its **`new-pr`** branch (not `master`).
 3. **Add two files** at the top of the branch:
-   - `io.github.gmiddleton.DBNapkin.yml`: a copy of the manifest, with the `type: dir` source replaced by the release (the commented-out lines show how):
+   - `io.github.gmiddleton.db-napkin.yml`: a copy of the manifest, with the `type: dir` source replaced by the release (the commented-out lines show how):
 
      ```yaml
      - type: git
@@ -73,12 +73,12 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packagin
      python3 scripts/flatpak-cargo-sources.py Cargo.lock > cargo-sources.json
      ```
 
-4. **Open a pull request** against `new-pr`, titled `Add io.github.gmiddleton.DBNapkin`, and work through its checklist. Comment `bot, build` to have Flathub build it. Reviewers may ask for changes. They check the [requirements](https://docs.flathub.org/docs/for-app-authors/requirements) and [quality guidelines](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines/quality-guidelines).
-5. **After it's merged**, Flathub creates <https://github.com/flathub/io.github.gmiddleton.DBNapkin> and invites you to it. Accept the invitation within a week.
+4. **Open a pull request** against `new-pr`, titled `Add io.github.gmiddleton.db-napkin`, and work through its checklist. Comment `bot, build` to have Flathub build it. Reviewers may ask for changes. They check the [requirements](https://docs.flathub.org/docs/for-app-authors/requirements) and [quality guidelines](https://docs.flathub.org/docs/for-app-authors/metainfo-guidelines/quality-guidelines).
+5. **After it's merged**, Flathub creates <https://github.com/flathub/io.github.gmiddleton.db-napkin> and invites you to it. Accept the invitation within a week.
 6. **Verify the app:** sign in to <https://flathub.org> with GitHub, then use the developer portal to verify `io.github.gmiddleton`. The app then shows a verified tick.
 
 ### Each release afterwards
 
-Open a pull request on `flathub/io.github.gmiddleton.DBNapkin` that changes `tag` and `commit` to the new release and replaces `cargo-sources.json` (regenerate it if `Cargo.lock` changed). Flathub builds the pull request for you to test, and publishes it when you merge.
+Open a pull request on `flathub/io.github.gmiddleton.db-napkin` that changes `tag` and `commit` to the new release and replaces `cargo-sources.json` (regenerate it if `Cargo.lock` changed). Flathub builds the pull request for you to test, and publishes it when you merge.
 
 The permissions (`finish-args`) are only a window, the GPU and the clipboard. Files go through the desktop's file dialog, and there's no network access because the update check is off in a Flatpak. If a later feature needs more, Flathub reviewers will ask why.

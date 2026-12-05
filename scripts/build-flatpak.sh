@@ -3,7 +3,7 @@
 # current user.
 #
 #   ./scripts/build-flatpak.sh          builds and installs it
-#   flatpak run io.github.gmiddleton.DBNapkin
+#   flatpak run io.github.gmiddleton.db-napkin
 #
 # Needs flatpak-builder (sudo apt install flatpak-builder) and Python 3.11+.
 # Downloads the freedesktop runtime and SDK from Flathub the first time.
@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 fail() { echo "build-flatpak: $*" >&2; exit 1; }
 command -v flatpak-builder >/dev/null || fail "flatpak-builder is missing. Run: sudo apt install flatpak-builder"
 
-id=io.github.gmiddleton.DBNapkin
+id=io.github.gmiddleton.db-napkin
 manifest=packaging/flatpak/$id.yml
 work=.flatpak-builder
 mkdir -p "$work"

@@ -1,7 +1,7 @@
 # Flatpak build of DB Napkin. scripts/build-flatpak.sh builds it from this
 # checkout. The copy submitted to Flathub is the same, except that its first
 # source is the release's git tag rather than this directory.
-id: io.github.gmiddleton.DBNapkin
+id: io.github.gmiddleton.db-napkin
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk

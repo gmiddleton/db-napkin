@@ -43,7 +43,7 @@ depends="libc6 (>= $glibc), libgcc-s1, libgl1, libegl1, libxkbcommon0, libxkbcom
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 install -Dm755 "$bin" "$stage/usr/bin/db-napkin"
-id=io.github.gmiddleton.DBNapkin
+id=io.github.gmiddleton.db-napkin
 install -Dm644 packaging/linux/$id.desktop "$stage/usr/share/applications/$id.desktop"
 install -Dm644 packaging/linux/$id.xml "$stage/usr/share/mime/packages/$id.xml"
 install -Dm644 packaging/linux/$id.metainfo.xml "$stage/usr/share/metainfo/$id.metainfo.xml"

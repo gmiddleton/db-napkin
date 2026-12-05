@@ -22,8 +22,8 @@ apps:
     # GTK, the graphics libraries and the desktop portals, from the shared
     # GNOME platform snap. It also connects the window and GPU plugs.
     extensions: [gnome]
-    common-id: io.github.gmiddleton.DBNapkin
-    desktop: usr/share/applications/io.github.gmiddleton.DBNapkin.desktop
+    common-id: io.github.gmiddleton.db-napkin
+    desktop: usr/share/applications/io.github.gmiddleton.db-napkin.desktop
     # Napkins you open by path (from the file manager, the command line or
     # the recent list) rather than through the file dialog.
     plugs: [home, removable-media]
@@ -44,7 +44,7 @@ parts:
       fi
       "$HOME/.cargo/bin/cargo" build --release --locked
       install -Dm755 target/release/db-napkin "$CRAFT_PART_INSTALL/bin/db-napkin"
-      id=io.github.gmiddleton.DBNapkin
+      id=io.github.gmiddleton.db-napkin
       # snapd only keeps an icon given as a path inside the snap.
       install -Dm644 packaging/linux/$id.desktop "$CRAFT_PART_INSTALL/usr/share/applications/$id.desktop"
       sed -i "s|^Icon=.*|Icon=\${SNAP}/usr/share/icons/hicolor/512x512/apps/$id.png|" \
@@ -52,4 +52,4 @@ parts:
       install -Dm644 packaging/linux/$id.metainfo.xml "$CRAFT_PART_INSTALL/usr/share/metainfo/$id.metainfo.xml"
       install -Dm644 packaging/linux/$id.xml "$CRAFT_PART_INSTALL/usr/share/mime/packages/$id.xml"
       install -Dm644 assets/icon-512.png "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/$id.png"
-    parse-info: [usr/share/metainfo/io.github.gmiddleton.DBNapkin.metainfo.xml]
+    parse-info: [usr/share/metainfo/io.github.gmiddleton.db-napkin.metainfo.xml]
