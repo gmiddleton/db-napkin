@@ -111,7 +111,7 @@ CREATE TABLE orders (
 );
 ```
 
-- **Types.** Write a column's type after a colon in its header, such as `total: numeric(10, 2)`. Without one, the type is guessed from the example rows underneath: whole numbers are `integer`, `2.50` is `numeric`, `2025-01-01` is a `date`, `true`/`false` is `boolean`, and anything else is `text`. A column with no examples takes the type of the column it's connected to.
+- **Types.** Write a column's type after a colon in its header, such as `total: numeric(10, 2)`, or right-click the column's header and choose **Data type** (or **Table → Data type**) to pick a common one: it writes the colon and type for you, for every selected column at once. Without one, the type is guessed from the example rows underneath: whole numbers are `integer`, `2.50` is `numeric`, `2025-01-01` is a `date`, `true`/`false` is `boolean`, and anything else is `text`. A column with no examples takes the type of the column it's connected to.
 - **Primary keys** are the columns marked with **Table → Primary key**.
 - **Foreign keys** come from the connections. The "many" end is the foreign key. If neither end is marked, the foreign key is the end that isn't a primary key, or else the column you started the connection from.
 - Names are made safe for SQL: `order items` becomes `order_items`, and a word SQL reserves, such as `order`, is quoted.

@@ -178,6 +178,24 @@ impl Sheet {
         }
     }
 
+    /// Writes a data type after a colon in the named column headers
+    /// ("email" becomes "email: text"), or removes it when `ty` is None.
+    /// Headers with no name are left alone.
+    pub fn set_column_type(&mut self, headers: &[Pos], ty: Option<&str>) {
+        for &p in headers {
+            let text = self.get(p).to_string();
+            let name = crate::names::split_header(&text).0.trim_end_matches(':').trim();
+            if name.is_empty() {
+                continue;
+            }
+            let new = match ty {
+                Some(t) => format!("{name}: {t}"),
+                None => name.to_string(),
+            };
+            self.set(p, &new);
+        }
+    }
+
     /// Drops key marks that are no longer on a column header.
     fn prune_keys(&mut self) {
         let stale: Vec<Pos> = self.keys.iter().copied().filter(|&p| !self.is_header(p)).collect();
@@ -711,6 +729,19 @@ mod tests {
             s.set(*p, v);
         }
         s
+    }
+
+    #[test]
+    fn column_types_are_written_after_a_colon() {
+        let mut s = sheet_with(&[((0, 0), "users"), ((1, 0), "id: integer"), ((1, 1), "email"), ((2, 0), "1")]);
+        s.make_table(Rect { r1: 1, c1: 0, r2: 2, c2: 2 });
+        let headers = s.headers_in(&Rect { r1: 1, c1: 0, r2: 2, c2: 2 });
+        s.set_column_type(&headers, Some("text"));
+        // Replaced, added, and the unnamed third column left alone.
+        assert_eq!((s.get((1, 0)), s.get((1, 1)), s.get((1, 2))), ("id: text", "email: text", ""));
+        s.set_column_type(&headers, None);
+        assert_eq!((s.get((1, 0)), s.get((1, 1))), ("id", "email"));
+        assert_eq!(s.get((2, 0)), "1");
     }
 
     #[test]

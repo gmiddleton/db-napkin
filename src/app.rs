@@ -15,6 +15,7 @@ use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
 use crate::image::{self, CROW_FOOT, FONT, LINK_DOT, LINK_GAP, LINK_SPACING, LINK_WIDTH, PAD, ROW_H};
 use crate::mermaid::to_mermaid;
+use crate::names::{split_header, COLUMN_TYPES};
 use crate::sheet::{cell_name, col_name, Clip, Link, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 use crate::sql;
 use crate::update::{self, Method, Release, State as UpdateState};
@@ -170,14 +171,30 @@ enum TableAct {
     DeleteCols,
     DeleteRows,
     Key,
+    /// Sets the data type written after the colon in the selected column
+    /// headers, or clears it.
+    Type(Option<&'static str>),
     Remove,
 }
 
-/// The items of the Table menu. `selected` is how many rows and columns of
-/// the table under the cursor are selected, or None outside a table.
-fn table_menu(ui: &mut egui::Ui, selected: Option<(usize, usize)>, is_key: bool, m: &str) -> Option<TableAct> {
+/// What the Table menu shows about the selection.
+struct TableMenu {
+    /// How many rows and columns of the table under the cursor are
+    /// selected, or None outside a table.
+    selected: Option<(usize, usize)>,
+    /// Whether every selected column is a primary key.
+    is_key: bool,
+    /// How many columns (with a name) are selected.
+    columns: usize,
+    /// The data type all those columns share, if they do.
+    ty: Option<String>,
+}
+
+/// The items of the Table menu.
+fn table_menu(ui: &mut egui::Ui, st: &TableMenu, m: &str) -> Option<TableAct> {
     let mut act = None;
     ui.set_min_width(230.0);
+    let (selected, is_key) = (st.selected, st.is_key);
     let (rows, cols) = selected.unwrap_or((1, 1));
     let count = |n: usize, word: &str| if n == 1 { word.to_string() } else { format!("{n} {word}s") };
     if ui.add(Button::new("Make table").shortcut_text(format!("{m} T"))).clicked() {
@@ -205,6 +222,22 @@ fn table_menu(ui: &mut egui::Ui, selected: Option<(usize, usize)>, is_key: bool,
         {
             act = Some(TableAct::Key);
         }
+        ui.add_enabled_ui(st.columns > 0, |ui| {
+            ui.menu_button("Data type", |ui| {
+                for &ty in COLUMN_TYPES {
+                    let on = st.ty.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(ty));
+                    if ui.add(Button::new(ty).selected(on)).clicked() {
+                        act = Some(TableAct::Type(Some(ty)));
+                    }
+                }
+                ui.separator();
+                if ui.add_enabled(st.ty.is_some(), Button::new("No type")).clicked() {
+                    act = Some(TableAct::Type(None));
+                }
+            })
+            .response
+            .on_hover_text("Writes the type after a colon in the column's name, like \"email: text\". It is used by Copy as SQL.");
+        });
         if ui.button("Remove table").on_hover_text("Back to plain cells. The text stays.").clicked() {
             act = Some(TableAct::Remove);
         }
@@ -712,16 +745,39 @@ impl NapkinApp {
             TableAct::DeleteCols => self.delete_from_table(ctx, true),
             TableAct::DeleteRows => self.delete_from_table(ctx, false),
             TableAct::Key => self.toggle_key(ctx),
+            TableAct::Type(ty) => self.set_column_type(ctx, ty),
             TableAct::Remove => self.remove_table(),
         }
     }
 
     /// What the Table menu needs to know: how much of the table under the
     /// cursor is selected, and whether all the selected columns are keys.
-    fn table_menu_state(&self) -> (Option<(usize, usize)>, bool) {
+    fn table_menu_state(&self) -> TableMenu {
         let headers = self.sheet.headers_in(&self.selection());
         let is_key = !headers.is_empty() && headers.iter().all(|&p| self.sheet.is_key(p));
-        (self.selected_in_table().map(|(_, r)| (r.rows(), r.cols())), is_key)
+        let named: Vec<Pos> = headers.into_iter().filter(|&p| !self.sheet.get(p).trim().is_empty()).collect();
+        let ty = named.first().and_then(|&p| split_header(self.sheet.get(p)).1).filter(|first| {
+            named.iter().all(|&p| split_header(self.sheet.get(p)).1.is_some_and(|t| t.eq_ignore_ascii_case(first)))
+        });
+        TableMenu {
+            selected: self.selected_in_table().map(|(_, r)| (r.rows(), r.cols())),
+            is_key,
+            columns: named.len(),
+            ty: ty.map(str::to_string),
+        }
+    }
+
+    /// Sets the data type of the selected columns: "email" becomes "email: text".
+    fn set_column_type(&mut self, ctx: &egui::Context, ty: Option<&str>) {
+        self.commit_edit();
+        let headers = self.sheet.headers_in(&self.selection());
+        let mut changed = self.sheet.clone();
+        changed.set_column_type(&headers, ty);
+        if changed.cells == self.sheet.cells {
+            return self.flash(ctx, "Select a named column in a table first.");
+        }
+        self.checkpoint();
+        self.sheet = changed;
     }
 
     /// Marks the selected columns as their table's primary key, or unmarks them.
@@ -1527,9 +1583,9 @@ impl NapkinApp {
                     }
                 }
             }
-            let (selected, is_key) = self.table_menu_state();
+            let menu = self.table_menu_state();
             let mut table_act = None;
-            resp.context_menu(|ui| table_act = table_menu(ui, selected, is_key, self.mod_key));
+            resp.context_menu(|ui| table_act = table_menu(ui, &menu, self.mod_key));
             if let Some(act) = table_act {
                 self.do_table(ui.ctx(), act);
                 focus_grid(ui.ctx());
@@ -2220,9 +2276,9 @@ impl NapkinApp {
                 acted = true;
             }
             let in_table = self.sheet.table_index_at(self.act);
-            let (selected, is_key) = self.table_menu_state();
+            let menu = self.table_menu_state();
             let mut table_act = None;
-            ui.menu_button("Table", |ui| table_act = table_menu(ui, selected, is_key, m))
+            ui.menu_button("Table", |ui| table_act = table_menu(ui, &menu, m))
                 .response
                 .on_hover_text("Insert or delete columns and rows, mark the primary key, or remove the table");
             if let Some(act) = table_act {
