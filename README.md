@@ -17,6 +17,22 @@ A quick, native scratchpad for sketching database designs: the digital version o
 
 The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
 
+### Debian / Ubuntu: install with apt
+
+To get DB Napkin from its own apt repository instead, add the repository:
+
+```bash
+sudo curl -fsSLo /etc/apt/sources.list.d/db-napkin.sources https://gmiddleton.github.io/db-napkin/apt/db-napkin.sources
+```
+
+Then install it:
+
+```bash
+sudo apt update && sudo apt install db-napkin
+```
+
+After that, new versions arrive with your other system updates (`sudo apt upgrade`, or the Software Updater). The `.sources` file includes the key that the repository is signed with, so there's no separate key to download. To stop getting updates from the repository, delete `/etc/apt/sources.list.d/db-napkin.sources`.
+
 The Mac app isn't signed with an Apple Developer ID, so the first time you open it macOS blocks it. Go to **System Settings → Privacy & Security** and click **Open Anyway**.
 
 The Windows program isn't signed either, so the first time you run it Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**.
@@ -123,7 +139,7 @@ Going the other way, **Open** a `.sql` file to turn its `CREATE TABLE` statement
 
 When DB Napkin starts, it asks GitHub whether there's a newer release. That's one small request to `api.github.com`; nothing about you or your napkins is sent. If there is a newer version, a bar appears above the toolbar with **Update now**:
 
-- **Debian / Ubuntu** (installed from the .deb): downloads the new package and installs it with apt. Your desktop asks for your password, as for any system update.
+- **Debian / Ubuntu** (installed from the .deb): downloads the new package and installs it with apt. Your desktop asks for your password, as for any system update. If you added the apt repository, `apt upgrade` and the Software Updater also install new versions, so you can use either.
 - **macOS** (the app in Applications): downloads the new version and replaces the app.
 - **Windows, and anything else** (for example built from source): opens the release page, where you download the new version.
 
@@ -183,7 +199,7 @@ macOS disk image (on a Mac, with the Xcode command line tools):
 
 On Windows, `cargo build --release` makes `target\release\db-napkin.exe`, which runs on its own.
 
-GitHub Actions builds all three for every push and pull request. To publish a release, bump `version` in `Cargo.toml` and push to `main`.
+GitHub Actions builds all three for every push and pull request. To publish a release, bump `version` in `Cargo.toml` and push to `main`. The apt repository is then rebuilt with the new .deb; [docs/apt-repository.md](docs/apt-repository.md) explains how it's set up.
 
 ## How it's built
 

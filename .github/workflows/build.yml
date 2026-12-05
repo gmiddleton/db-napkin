@@ -4,7 +4,9 @@ name: Build
 # the macOS app and the Windows program (downloadable from the run's summary
 # page).
 # Pushes to main: when the version in Cargo.toml has no release yet, publish
-# one with all three. To release, bump the version and push.
+# one with all three. To release, bump the version and push. Then the apt
+# repository on GitHub Pages is rebuilt with that release's .deb (see
+# docs/apt-repository.md).
 on:
   push:
     branches: [main]
@@ -94,4 +96,44 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "DB Napkin $TAG" \
             --generate-notes \
-            --notes "**Debian / Ubuntu:** \`sudo apt install ./db-napkin_amd64.deb\` · **macOS** (Apple Silicon and Intel): open \`DB-Napkin.dmg\` and drag DB Napkin to Applications. · **Windows** (64-bit): run \`DB-Napkin.exe\`; no installation needed."
+            --notes "**Debian / Ubuntu:** \`sudo apt install ./db-napkin_amd64.deb\`, or add the apt repository (see the README) to get updates with the rest of the system. · **macOS** (Apple Silicon and Intel): open \`DB-Napkin.dmg\` and drag DB Napkin to Applications. · **Windows** (64-bit): run \`DB-Napkin.exe\`; no installation needed."
+
+  apt-repo:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Import the signing key
+        id: key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::warning::The apt repository wasn't published: the APT_SIGNING_KEY secret isn't set. See docs/apt-repository.md."
+            exit 0
+          fi
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Build the repository from the latest release
+        if: steps.key.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern db-napkin_amd64.deb --dir release
+          ./scripts/build-apt-repo.sh release/db-napkin_amd64.deb site/apt
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.key.outputs.ready == 'true'
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+        if: steps.key.outputs.ready == 'true'
+        id: deploy
