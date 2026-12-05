@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn appstream_lists_this_release_first() {
         // Software centres show the newest <release>; each version needs one.
-        let metainfo = include_str!("../packaging/linux/io.github.gmiddleton.DBNapkin.metainfo.xml");
+        let metainfo = include_str!("../packaging/linux/io.github.gmiddleton.db-napkin.metainfo.xml");
         let first = metainfo.split("<release version=\"").nth(1).and_then(|r| r.split('"').next());
         assert_eq!(first, Some(CURRENT), "add a <release> for {CURRENT} to the top of the metainfo's <releases>");
     }

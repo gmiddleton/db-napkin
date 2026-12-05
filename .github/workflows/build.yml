@@ -122,13 +122,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: release
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      ready: ${{ steps.key.outputs.ready }}
     steps:
       - uses: actions/checkout@v7
       - name: Import the signing key
@@ -154,8 +149,21 @@ jobs:
         if: steps.key.outputs.ready == 'true'
         with:
           path: site
+
+  # Deploying in its own job, as GitHub's Pages workflows do: right after
+  # the upload, in the same job, the new artifact can't be found yet.
+  apt-pages:
+    if: needs.apt-repo.outputs.ready == 'true'
+    needs: apt-repo
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - uses: actions/deploy-pages@v5
-        if: steps.key.outputs.ready == 'true'
         id: deploy
 
   snap-store:

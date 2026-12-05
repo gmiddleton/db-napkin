@@ -39,7 +39,7 @@ const AUTOSAVE_DELAY: f64 = 0.8;
 pub const APP_NAME: &str = "DB Napkin";
 /// The desktop ID: the window's app ID, and the name of the .desktop file,
 /// icon and AppStream metadata, as Flathub and the Snap Store expect.
-pub const APP_ID: &str = "io.github.gmiddleton.DBNapkin";
+pub const APP_ID: &str = "io.github.gmiddleton.db-napkin";
 /// How many recently opened napkins the Recent menu lists.
 const RECENT_FILES: usize = 8;
 
