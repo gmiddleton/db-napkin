@@ -14,7 +14,9 @@ use crate::lines::{crow_foot, link_end, link_lines, link_path, LinkEnd};
 use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
 use crate::image::{self, CROW_FOOT, FONT, LINK_DOT, LINK_GAP, LINK_SPACING, LINK_WIDTH, PAD, ROW_H};
-use crate::mermaid::to_mermaid;
+use crate::diagram;
+use crate::mermaid::{to_mermaid, to_model, Model};
+use crate::names::{split_header, COLUMN_TYPES};
 use crate::sheet::{cell_name, col_name, Clip, Link, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 use crate::sql;
 use crate::update::{self, Method, Release, State as UpdateState};
@@ -170,14 +172,30 @@ enum TableAct {
     DeleteCols,
     DeleteRows,
     Key,
+    /// Sets the data type written after the colon in the selected column
+    /// headers, or clears it.
+    Type(Option<&'static str>),
     Remove,
 }
 
-/// The items of the Table menu. `selected` is how many rows and columns of
-/// the table under the cursor are selected, or None outside a table.
-fn table_menu(ui: &mut egui::Ui, selected: Option<(usize, usize)>, is_key: bool, m: &str) -> Option<TableAct> {
+/// What the Table menu shows about the selection.
+struct TableMenu {
+    /// How many rows and columns of the table under the cursor are
+    /// selected, or None outside a table.
+    selected: Option<(usize, usize)>,
+    /// Whether every selected column is a primary key.
+    is_key: bool,
+    /// How many columns (with a name) are selected.
+    columns: usize,
+    /// The data type all those columns share, if they do.
+    ty: Option<String>,
+}
+
+/// The items of the Table menu.
+fn table_menu(ui: &mut egui::Ui, st: &TableMenu, m: &str) -> Option<TableAct> {
     let mut act = None;
     ui.set_min_width(230.0);
+    let (selected, is_key) = (st.selected, st.is_key);
     let (rows, cols) = selected.unwrap_or((1, 1));
     let count = |n: usize, word: &str| if n == 1 { word.to_string() } else { format!("{n} {word}s") };
     if ui.add(Button::new("Make table").shortcut_text(format!("{m} T"))).clicked() {
@@ -205,6 +223,22 @@ fn table_menu(ui: &mut egui::Ui, selected: Option<(usize, usize)>, is_key: bool,
         {
             act = Some(TableAct::Key);
         }
+        ui.add_enabled_ui(st.columns > 0, |ui| {
+            ui.menu_button("Data type", |ui| {
+                for &ty in COLUMN_TYPES {
+                    let on = st.ty.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(ty));
+                    if ui.add(Button::new(ty).selected(on)).clicked() {
+                        act = Some(TableAct::Type(Some(ty)));
+                    }
+                }
+                ui.separator();
+                if ui.add_enabled(st.ty.is_some(), Button::new("No type")).clicked() {
+                    act = Some(TableAct::Type(None));
+                }
+            })
+            .response
+            .on_hover_text("Writes the type after a colon in the column's name, like \"email: text\". It is used by Copy as SQL.");
+        });
         if ui.button("Remove table").on_hover_text("Back to plain cells. The text stays.").clicked() {
             act = Some(TableAct::Remove);
         }
@@ -213,6 +247,69 @@ fn table_menu(ui: &mut egui::Ui, selected: Option<(usize, usize)>, is_key: bool,
         ui.close();
     }
     act
+}
+
+/// Draws the diagram the way Mermaid's class diagrams look: lilac boxes with
+/// the table name on top and its columns below, and plain lines between them.
+fn draw_diagram(ui: &mut egui::Ui, model: &Model, width: f32) {
+    /// The smallest the drawing is shrunk to fit the pane; below this it
+    /// wraps onto more rows, and beyond that it scrolls.
+    const SMALLEST: f32 = 0.65;
+    let ink = Color32::from_rgb(0x33, 0x33, 0x33);
+    let (fill, stroke) = (Color32::from_rgb(0xEC, 0xEC, 0xFF), Color32::from_rgb(0x93, 0x70, 0xDB));
+    let (title_size, member_size, label_size) = (13.0, 12.0, 11.0);
+    let (title_family, plain) = (bold_family(), FontFamily::Proportional);
+    let measure = |s: &str, bold: bool| {
+        let f = if bold { FontId::new(title_size, title_family.clone()) } else { FontId::new(member_size, plain.clone()) };
+        ui.painter().layout_no_wrap(s.to_string(), f, ink).size().x
+    };
+    let layout = diagram::layout(model, &measure, width / SMALLEST);
+    let scale = (width / layout.width).clamp(SMALLEST, 1.0);
+    let size = Vec2::new(layout.width * scale, layout.height * scale);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(size.x.max(width), size.y), Sense::hover());
+    let painter = ui.painter_at(area);
+    let at = area.min + Vec2::new((area.width() - size.x) / 2.0, 0.0);
+    let pt = |p: (f32, f32)| at + Vec2::new(p.0, p.1) * scale;
+    let font = |size: f32, family: &FontFamily| FontId::new(size * scale, family.clone());
+
+    // Lines first, so the boxes cover where they end.
+    let line = Stroke::new(1.3 * scale, ink);
+    for e in &layout.edges {
+        let pts: Vec<Pos2> = e.points.iter().map(|&p| pt(p)).collect();
+        painter.add(Shape::line(pts, line));
+        let galley = painter.layout_no_wrap(e.label.clone(), font(label_size, &plain), ink);
+        let rect = egui::Rect::from_center_size(pt(e.label_at), galley.size() + Vec2::new(8.0, 2.0) * scale);
+        painter.rect_filled(rect, 3.0 * scale, Color32::from_white_alpha(235));
+        painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+        for &(p, mark) in &e.ends {
+            painter.text(pt(p), Align2::CENTER_CENTER, mark, font(12.0, &plain), ink);
+        }
+    }
+    for (node, table) in layout.nodes.iter().zip(&model.tables) {
+        let rect = egui::Rect::from_min_size(pt((node.x, node.y)), Vec2::new(node.w, node.h) * scale);
+        painter.rect(rect, 0.0, fill, Stroke::new(1.3 * scale, stroke), StrokeKind::Inside);
+        let title_h = diagram::TITLE_H * scale;
+        painter.text(
+            Pos2::new(rect.center().x, rect.min.y + title_h / 2.0),
+            Align2::CENTER_CENTER,
+            &table.name,
+            font(title_size, &title_family),
+            ink,
+        );
+        if !table.members.is_empty() {
+            let divider = rect.min.y + title_h;
+            painter.hline(rect.x_range(), divider, Stroke::new(1.3 * scale, stroke));
+            for (k, m) in table.members.iter().enumerate() {
+                painter.text(
+                    Pos2::new(rect.min.x + diagram::PAD * scale, divider + (5.0 + (k as f32 + 0.5) * diagram::ROW_H) * scale),
+                    Align2::LEFT_CENTER,
+                    m,
+                    font(member_size, &plain),
+                    ink,
+                );
+            }
+        }
+    }
 }
 
 /// An action waiting on the "unsaved changes" question.
@@ -265,6 +362,10 @@ pub struct NapkinApp {
     seen_revision: u64,
     last_change: f64,
     autosave: bool,
+    /// Whether the Mermaid preview pane is showing.
+    preview: bool,
+    /// The preview shows the Mermaid text instead of the drawn diagram.
+    preview_text: bool,
     save_error: Option<String>,
     /// Connect mode: the cell a new line starts from.
     connect_from: Option<Pos>,
@@ -331,6 +432,8 @@ impl NapkinApp {
             seen_revision: 0,
             last_change: 0.0,
             autosave: Settings::load().autosave,
+            preview: Settings::load().preview,
+            preview_text: false,
             save_error: None,
             connect_from: None,
             last_press: None,
@@ -712,16 +815,39 @@ impl NapkinApp {
             TableAct::DeleteCols => self.delete_from_table(ctx, true),
             TableAct::DeleteRows => self.delete_from_table(ctx, false),
             TableAct::Key => self.toggle_key(ctx),
+            TableAct::Type(ty) => self.set_column_type(ctx, ty),
             TableAct::Remove => self.remove_table(),
         }
     }
 
     /// What the Table menu needs to know: how much of the table under the
     /// cursor is selected, and whether all the selected columns are keys.
-    fn table_menu_state(&self) -> (Option<(usize, usize)>, bool) {
+    fn table_menu_state(&self) -> TableMenu {
         let headers = self.sheet.headers_in(&self.selection());
         let is_key = !headers.is_empty() && headers.iter().all(|&p| self.sheet.is_key(p));
-        (self.selected_in_table().map(|(_, r)| (r.rows(), r.cols())), is_key)
+        let named: Vec<Pos> = headers.into_iter().filter(|&p| !self.sheet.get(p).trim().is_empty()).collect();
+        let ty = named.first().and_then(|&p| split_header(self.sheet.get(p)).1).filter(|first| {
+            named.iter().all(|&p| split_header(self.sheet.get(p)).1.is_some_and(|t| t.eq_ignore_ascii_case(first)))
+        });
+        TableMenu {
+            selected: self.selected_in_table().map(|(_, r)| (r.rows(), r.cols())),
+            is_key,
+            columns: named.len(),
+            ty: ty.map(str::to_string),
+        }
+    }
+
+    /// Sets the data type of the selected columns: "email" becomes "email: text".
+    fn set_column_type(&mut self, ctx: &egui::Context, ty: Option<&str>) {
+        self.commit_edit();
+        let headers = self.sheet.headers_in(&self.selection());
+        let mut changed = self.sheet.clone();
+        changed.set_column_type(&headers, ty);
+        if changed.cells == self.sheet.cells {
+            return self.flash(ctx, "Select a named column in a table first.");
+        }
+        self.checkpoint();
+        self.sheet = changed;
     }
 
     /// Marks the selected columns as their table's primary key, or unmarks them.
@@ -990,6 +1116,11 @@ impl NapkinApp {
         } else {
             self.flush(ctx);
         }
+    }
+
+    fn set_preview(&mut self, on: bool) {
+        self.preview = on;
+        Settings { preview: on, ..Settings::load() }.save();
     }
 
     fn set_autosave(&mut self, ctx: &egui::Context, on: bool) {
@@ -1270,6 +1401,7 @@ impl NapkinApp {
                 Key::K => self.toggle_key(ctx),
                 Key::T => self.make_table(ctx),
                 Key::M if m.shift => self.copy_mermaid(ctx),
+                Key::P if m.shift => self.set_preview(!self.preview),
                 Key::Home => self.go_to((0, 0), m.shift),
                 Key::End => self.go_to(self.last_used_cell(), m.shift),
                 _ => return false,
@@ -1527,9 +1659,9 @@ impl NapkinApp {
                     }
                 }
             }
-            let (selected, is_key) = self.table_menu_state();
+            let menu = self.table_menu_state();
             let mut table_act = None;
-            resp.context_menu(|ui| table_act = table_menu(ui, selected, is_key, self.mod_key));
+            resp.context_menu(|ui| table_act = table_menu(ui, &menu, self.mod_key));
             if let Some(act) = table_act {
                 self.do_table(ui.ctx(), act);
                 focus_grid(ui.ctx());
@@ -2220,9 +2352,9 @@ impl NapkinApp {
                 acted = true;
             }
             let in_table = self.sheet.table_index_at(self.act);
-            let (selected, is_key) = self.table_menu_state();
+            let menu = self.table_menu_state();
             let mut table_act = None;
-            ui.menu_button("Table", |ui| table_act = table_menu(ui, selected, is_key, m))
+            ui.menu_button("Table", |ui| table_act = table_menu(ui, &menu, m))
                 .response
                 .on_hover_text("Insert or delete columns and rows, mark the primary key, or remove the table");
             if let Some(act) = table_act {
@@ -2309,6 +2441,8 @@ impl NapkinApp {
             // Export and Copy Mermaid share one menu to keep the toolbar on one line.
             let mut export_xlsx = false;
             let mut mermaid = false;
+            let mut toggle_preview = false;
+            let preview = self.preview;
             let (mut png, mut svg, mut copy_image, mut copy_sql) = (false, false, false, false);
             ui.scope(|ui| {
                 let w = &mut ui.visuals_mut().widgets;
@@ -2358,6 +2492,14 @@ impl NapkinApp {
                         ui.close();
                     }
                     if ui
+                        .add(Button::new("Mermaid preview").selected(preview).shortcut_text(format!("{m} Shift P")))
+                        .on_hover_text("Show or hide the Mermaid diagram text beside the grid, updated as you work")
+                        .clicked()
+                    {
+                        toggle_preview = true;
+                        ui.close();
+                    }
+                    if ui
                         .button("Copy as SQL")
                         .on_hover_text("The tables as CREATE TABLE statements, with primary and foreign keys. A column's type is what follows a colon in its header (email: text), else it is guessed from the example rows.")
                         .clicked()
@@ -2389,9 +2531,70 @@ impl NapkinApp {
                 self.copy_mermaid(ui.ctx());
                 acted = true;
             }
+            if toggle_preview {
+                self.set_preview(!self.preview);
+                acted = true;
+            }
         });
         if acted && self.edit.is_none() {
             focus_grid(ui.ctx());
+        }
+    }
+
+    /// The pane on the right: the Mermaid diagram for the tables as
+    /// sketched, drawn, or as the text that is copied.
+    fn preview_pane(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let (text, tables, _) = to_mermaid(&self.sheet);
+        let (mut copy, mut close) = (false, false);
+        ui.horizontal(|ui| {
+            for (label, text_view) in [("Diagram", false), ("Text", true)] {
+                let on = self.preview_text == text_view;
+                let button = Button::new(RichText::new(label).color(if on { pal.on_accent } else { pal.fg }))
+                    .fill(if on { pal.accent } else { Color32::TRANSPARENT });
+                if ui.add(button).clicked() {
+                    self.preview_text = text_view;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                close = ui
+                    .add(Button::new("✕").frame(false))
+                    .on_hover_text(format!("Hide the preview ({} Shift P, or Export → Mermaid preview)", self.mod_key))
+                    .clicked();
+                copy = ui
+                    .add_enabled(tables > 0, Button::new("Copy as Mermaid"))
+                    .on_hover_text("Copy the Mermaid text to paste into GitHub, GitLab, Notion or docs")
+                    .clicked();
+            });
+        });
+        ui.add_space(6.0);
+        let drawn = !self.preview_text;
+        Frame::new()
+            .fill(if drawn && tables > 0 { Color32::WHITE } else { pal.cell })
+            .stroke(Stroke::new(1.0_f32, pal.line))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(if drawn && tables > 0 { 0 } else { 10 }))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                let width = ui.available_width();
+                ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                    if tables == 0 {
+                        ui.label(RichText::new("Make a table and its Mermaid diagram shows up here.").color(pal.muted));
+                    } else if drawn {
+                        draw_diagram(ui, &to_model(&self.sheet), width);
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace().size(12.5).color(pal.fg))
+                                .wrap_mode(egui::TextWrapMode::Extend)
+                                .selectable(true),
+                        );
+                    }
+                });
+            });
+        if copy {
+            self.copy_mermaid(ui.ctx());
+        }
+        if close {
+            self.set_preview(false);
         }
     }
 
@@ -2521,6 +2724,16 @@ impl eframe::App for NapkinApp {
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 6, bottom: 8 }))
             .show_separator_line(false)
             .show(root, |ui| self.status_bar(ui, &pal));
+
+        if self.preview {
+            egui::Panel::right("preview")
+                .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 0, right: 14, top: 0, bottom: 0 }))
+                .show_separator_line(false)
+                .resizable(true)
+                .default_size(380.0)
+                .min_size(220.0)
+                .show(root, |ui| self.preview_pane(ui, &pal));
+        }
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 0, bottom: 0 }))

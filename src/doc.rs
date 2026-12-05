@@ -171,6 +171,9 @@ pub struct Settings {
     /// Napkins opened or saved lately, newest first, for the Recent menu.
     #[serde(default)]
     pub recent: Vec<PathBuf>,
+    /// Show the Mermaid preview pane beside the grid.
+    #[serde(default = "yes")]
+    pub preview: bool,
 }
 
 fn yes() -> bool {
@@ -179,7 +182,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { autosave: true, check_updates: true, recent: Vec::new() }
+        Settings { autosave: true, check_updates: true, recent: Vec::new(), preview: true }
     }
 }
 

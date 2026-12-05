@@ -58,6 +58,7 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   - With autosave off, DB Napkin asks before discarding unsaved changes.
 - **Export… → Image** saves a picture of the napkin as a `.png`, or as an `.svg` that stays sharp at any size: the tables, text and connections as you drew them, on white and without the grid. **Copy as image** puts the same picture on the clipboard, to paste into a document, chat or slide.
 - **Export… → Excel file** (`Ctrl`/`⌘` + `E`) writes an .xlsx with the bold text, table colours and column widths. Connections aren't exported.
+- **The Mermaid preview** on the right draws the diagram as you work: a box per table with its columns, and a line per connection, with `1` and `*` at the ends you marked. The **Text** tab shows the Mermaid text itself, and **Copy as Mermaid** copies that text. It's drawn by DB Napkin in Mermaid's class-diagram style, so the spacing and line routes can differ a little from what Mermaid's own renderer makes of the same text. The preview is on by default; hide it with its ✕ or **Export… → Mermaid preview** (`Ctrl`/`⌘` + `Shift` + `P`), and bring it back the same way. Drag its left edge to resize it; a wider pane draws the diagram larger. The choice to show it is remembered.
 - **Export… → Copy as Mermaid diagram** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/) diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. It's exactly what's on the napkin: each table's name and column names, and a line for each connection labelled with the column it joins on. Primary keys are marked `PK`, and a connection with a "many" side is written `"*" -- "1"`. The example above comes out as:
 
   ```mermaid
@@ -111,7 +112,7 @@ CREATE TABLE orders (
 );
 ```
 
-- **Types.** Write a column's type after a colon in its header, such as `total: numeric(10, 2)`. Without one, the type is guessed from the example rows underneath: whole numbers are `integer`, `2.50` is `numeric`, `2025-01-01` is a `date`, `true`/`false` is `boolean`, and anything else is `text`. A column with no examples takes the type of the column it's connected to.
+- **Types.** Write a column's type after a colon in its header, such as `total: numeric(10, 2)`, or right-click the column's header and choose **Data type** (or **Table → Data type**) to pick a common one: it writes the colon and type for you, for every selected column at once. Without one, the type is guessed from the example rows underneath: whole numbers are `integer`, `2.50` is `numeric`, `2025-01-01` is a `date`, `true`/`false` is `boolean`, and anything else is `text`. A column with no examples takes the type of the column it's connected to.
 - **Primary keys** are the columns marked with **Table → Primary key**.
 - **Foreign keys** come from the connections. The "many" end is the foreign key. If neither end is marked, the foreign key is the end that isn't a primary key, or else the column you started the connection from.
 - Names are made safe for SQL: `order items` becomes `order_items`, and a word SQL reserves, such as `order`, is quoted.
@@ -149,6 +150,7 @@ To turn the check off, set `"check_updates": false` in `settings.json` (in `~/.l
 | `Alt`/`⌥` + arrows | Move the selected table one cell |
 | `Alt`/`⌥` + drag | Move a table from anywhere inside it |
 | `Ctrl`/`⌘` + `Shift` + `M` | Copy the tables and connections as a Mermaid diagram |
+| `Ctrl`/`⌘` + `Shift` + `P` | Show or hide the Mermaid preview |
 | `Ctrl`/`⌘` + `Z`, `Shift`+`Z` or `Y` | Undo, redo |
 
 ## Build it yourself
@@ -192,7 +194,8 @@ Rust with [egui](https://github.com/emilk/egui): one native binary of about 25 M
 - `src/editor.rs`: typing inside a cell
 - `src/doc.rs`: `.napkin` files, autosave session and settings
 - `src/export.rs`: Excel export
-- `src/mermaid.rs`: Copy as Mermaid diagram
+- `src/mermaid.rs`: Copy as Mermaid diagram, and the model the preview is drawn from
+- `src/diagram.rs`: lays out the drawn Mermaid preview
 - `src/sql.rs`: Copy as SQL, and opening `.sql` files
 - `src/image.rs`: PNG and SVG export
 - `src/lines.rs`: where the connection lines run

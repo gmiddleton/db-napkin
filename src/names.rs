@@ -49,6 +49,10 @@ pub fn unique(used: &mut HashSet<String>, base: String) -> String {
     name
 }
 
+/// The data types offered in the column header menu: the usual SQL ones.
+pub const COLUMN_TYPES: &[&str] =
+    &["integer", "bigint", "text", "varchar", "numeric", "boolean", "date", "timestamp", "uuid", "json"];
+
 /// A header cell's column name and, if one is written after a colon, its
 /// type: "email: text" is the column `email` of type `text`.
 pub fn split_header(text: &str) -> (&str, Option<&str>) {
