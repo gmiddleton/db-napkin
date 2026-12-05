@@ -71,6 +71,11 @@
   </supports>
 
   <releases>
+    <release version="2.11.1" date="2026-12-05">
+      <description>
+        <p>Each release is also published to the Snap Store, for amd64 and arm64.</p>
+      </description>
+    </release>
     <release version="2.11.0" date="2026-12-05">
       <description>
         <p>DB Napkin can be installed from its own apt repository, and is ready for Flathub and the Snap Store.</p>

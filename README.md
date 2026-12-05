@@ -199,7 +199,7 @@ Flatpak, installed for you (needs `flatpak-builder`):
 ./scripts/build-flatpak.sh
 ```
 
-Snap (needs `snapcraft`): run `snapcraft` in the repository. [docs/flathub-and-snap.md](docs/flathub-and-snap.md) covers publishing both.
+Snap (needs `snapcraft`): run `snapcraft pack` in the repository. [docs/flathub-and-snap.md](docs/flathub-and-snap.md) covers publishing both.
 
 macOS disk image (on a Mac, with the Xcode command line tools):
 

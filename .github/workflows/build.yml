@@ -6,7 +6,8 @@ name: Build
 # Pushes to main: when the version in Cargo.toml has no release yet, publish
 # one with all three. To release, bump the version and push. Then the apt
 # repository on GitHub Pages is rebuilt with that release's .deb (see
-# docs/apt-repository.md).
+# docs/apt-repository.md), and the snaps go to the Snap Store's stable
+# channel (see docs/flathub-and-snap.md).
 on:
   push:
     branches: [main]
@@ -41,17 +42,23 @@ jobs:
           name: db-napkin-linux
           path: dist/*.deb
 
-  # Checks snap/snapcraft.yaml builds. The Snap Store builds its own copy
-  # (see docs/flathub-and-snap.md); this one is for trying out.
+  # The snap, for each architecture. The snap-store job uploads it.
   snap:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: snapcore/action-build@v1
         id: snap
       - uses: actions/upload-artifact@v7
         with:
-          name: db-napkin-snap
+          name: db-napkin-snap-${{ matrix.arch }}
           path: ${{ steps.snap.outputs.snap }}
 
   mac:
@@ -150,3 +157,36 @@ jobs:
       - uses: actions/deploy-pages@v5
         if: steps.key.outputs.ready == 'true'
         id: deploy
+
+  snap-store:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [release, snap]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: db-napkin-snap-*
+          path: snaps
+          merge-multiple: true
+      - name: Upload to the stable channel
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
+            echo "::warning::The snap wasn't uploaded: the SNAPCRAFT_STORE_CREDENTIALS secret isn't set. See docs/flathub-and-snap.md."
+            exit 0
+          fi
+          sudo snap install snapcraft --classic
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          revisions=$(snapcraft revisions db-napkin 2>/dev/null || true)
+          for snap in snaps/*.snap; do
+            arch=$(basename "$snap" .snap); arch=${arch##*_}
+            # Pushes to main that don't change the version, and re-runs,
+            # don't upload the same version again.
+            if echo "$revisions" | awk -v a="$arch" -v v="$version" '$3 == a && $4 == v { found = 1 } END { exit !found }'; then
+              echo "$version ($arch) is already in the store."
+              continue
+            fi
+            snapcraft upload --release=stable "$snap"
+          done
