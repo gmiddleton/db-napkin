@@ -5,7 +5,7 @@
 
 A quick, native scratchpad for sketching database designs: the digital version of drawing tables on a napkin during a meeting. Type column names into a grid, turn them into tables, and connect related columns, such as a foreign key and the key it references. It opens instantly and saves as you go.
 
-![Sketching a star schema in DB Napkin: four dimension tables and a fact table are typed in, connected column to column, then moved around the sheet](docs/demo.gif)
+![Sketching a star schema in DB Napkin: four dimension tables and a fact table are typed in and given colours and primary keys, connected column to column with crow's feet on the fact table's side, then moved around the sheet, while the Mermaid preview beside the sheet draws the diagram as it grows](docs/demo.gif)
 
 ## Download
 
@@ -41,7 +41,7 @@ Every build is also available from the [Actions tab](https://github.com/gmiddlet
 
 ## Sketching a schema
 
-![A star schema: dim_date, dim_customer, dim_product and dim_store above a fact_sales table, each dimension key connected to its column in fact_sales](docs/schema.png)
+![A star schema: dim_date, dim_customer, dim_product and dim_store above a fact_sales table, each dimension's underlined primary key connected to its column in fact_sales, where the lines end in crow's feet, and the same schema drawn as a Mermaid diagram on the right](docs/schema.png)
 
 1. Type the table's column names across a row, and a row or two of example data underneath if you like. A name in the cell above makes a good table title.
 2. Select the cells and press **Make table** (`Ctrl`/`⌘` + `T`). With one cell selected, it uses the filled block around it. The first row becomes the coloured header; pick another colour from the swatches.
@@ -51,7 +51,7 @@ Every build is also available from the [Actions tab](https://github.com/gmiddlet
 6. Use **B** (`Ctrl`/`⌘` + `B`) for emphasis, such as table titles.
 7. To move a table, drag it by its outer border (the cursor turns into a hand), or hold `Alt` (`⌥` on a Mac) and drag it from anywhere inside. Its name, colours and connections go with it, and a dashed outline shows where it will land: green when the spot is free, red when something is in the way. `Alt` (`⌥` on a Mac) + arrows nudges the selected table one cell at a time.
 
-![Connecting fact_sales.store_key to dim_store.store_key: a dashed preview line runs between the two column headers](docs/connecting.png)
+![Connecting dim_store.store_key to fact_sales.store_key: a dashed preview line runs between the two column headers](docs/connecting.png)
 
 ### Changing a table
 
@@ -80,33 +80,33 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   ```mermaid
   classDiagram
       class dim_date {
-          date_key
+          date_key PK
           date
       }
       class dim_customer {
-          customer_key
+          customer_key PK
           name
       }
       class dim_product {
-          product_key
+          product_key PK
           name
       }
       class dim_store {
-          store_key
+          store_key PK
           city
       }
       class fact_sales {
-          sale_id
+          sale_id PK
           date_key
           customer_key
           product_key
           store_key
           amount
       }
-      fact_sales -- dim_date : date_key
-      fact_sales -- dim_customer : customer_key
-      fact_sales -- dim_product : product_key
-      fact_sales -- dim_store : store_key
+      dim_date "1" -- "*" fact_sales : date_key
+      dim_customer "1" -- "*" fact_sales : customer_key
+      dim_product "1" -- "*" fact_sales : product_key
+      dim_store "1" -- "*" fact_sales : store_key
   ```
 - Copy pastes into docs and chat as a table, with header colours; paste accepts tab-separated text from spreadsheets. Pasting within the napkin keeps the colours, bold and connections: copy a table (or just a coloured header cell) and paste it elsewhere to duplicate it.
 
