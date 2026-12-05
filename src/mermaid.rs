@@ -9,45 +9,87 @@
 use crate::names::{columns, split_header, table_names};
 use crate::sheet::{Pos, Sheet};
 
-/// The diagram, plus how many tables and connections it contains.
-pub fn to_mermaid(sheet: &Sheet) -> (String, usize, usize) {
-    let names = table_names(sheet);
+/// What the diagram is made of: the boxes and the lines between them.
+/// Both the Mermaid text and the drawn preview come from this.
+pub struct Model {
+    pub tables: Vec<ModelTable>,
+    pub links: Vec<ModelLink>,
+}
 
-    let mut out = String::from("classDiagram\n");
-    for (i, t) in sheet.tables.iter().enumerate() {
-        // A primary key is marked PK; types are left out, as Mermaid reads
-        // brackets in them (numeric(10, 2)) as a method.
-        let columns: Vec<String> =
-            columns(sheet, t).into_iter().map(|c| if c.key { format!("{} PK", c.name) } else { c.name }).collect();
-        if columns.is_empty() {
-            out.push_str(&format!("    class {}\n", names[i]));
-        } else {
-            out.push_str(&format!("    class {} {{\n", names[i]));
-            for c in columns {
-                out.push_str(&format!("        {c}\n"));
-            }
-            out.push_str("    }\n");
-        }
-    }
+pub struct ModelTable {
+    pub name: String,
+    /// One line per column, as it is written in the box ("id PK").
+    pub members: Vec<String>,
+}
+
+pub struct ModelLink {
+    /// The tables at the two ends, as the connection was drawn.
+    pub a: usize,
+    pub b: usize,
+    /// The table holding the foreign key: `a` or `b`.
+    pub child: usize,
+    pub label: String,
+    /// Whether each end is a "many" end.
+    pub many: (bool, bool),
+}
+
+pub fn to_model(sheet: &Sheet) -> Model {
+    let names = table_names(sheet);
+    // A primary key is marked PK; types are left out, as Mermaid reads
+    // brackets in them (numeric(10, 2)) as a method.
+    let tables = sheet
+        .tables
+        .iter()
+        .zip(names)
+        .map(|(t, name)| ModelTable {
+            name,
+            members: columns(sheet, t)
+                .into_iter()
+                .map(|c| if c.key { format!("{} PK", c.name) } else { c.name })
+                .collect(),
+        })
+        .collect();
 
     // Connections between two table columns.
     let header = |p: Pos| sheet.column_header(p).map(|h| (sheet.table_index_at(h).unwrap(), h));
-    let mut links = 0;
+    let mut links = Vec::new();
     for l in &sheet.links {
         let (Some((ta, ha)), Some((tb, hb))) = (header(l.a), header(l.b)) else { continue };
         let (ca, cb) = (split_header(sheet.get(ha)).0, split_header(sheet.get(hb)).0);
         let label = if ca == cb { ca.to_string() } else { format!("{ca} = {cb}") };
         let label: String = label.chars().filter(|c| !c.is_control()).collect();
+        let (fk, _) = sheet.link_direction(l);
+        let child = sheet.table_index_at(fk).unwrap_or(ta);
+        links.push(ModelLink { a: ta, b: tb, child, label, many: l.many });
+    }
+    Model { tables, links }
+}
+
+/// The diagram, plus how many tables and connections it contains.
+pub fn to_mermaid(sheet: &Sheet) -> (String, usize, usize) {
+    let model = to_model(sheet);
+    let mut out = String::from("classDiagram\n");
+    for t in &model.tables {
+        if t.members.is_empty() {
+            out.push_str(&format!("    class {}\n", t.name));
+        } else {
+            out.push_str(&format!("    class {} {{\n", t.name));
+            for c in &t.members {
+                out.push_str(&format!("        {c}\n"));
+            }
+            out.push_str("    }\n");
+        }
+    }
+    for l in &model.links {
         // Only what was sketched: "many" ends show as "*" opposite "1".
         let ends = |many: bool| if many { "\"*\" " } else { "\"1\" " };
         let (ea, eb) = match l.many {
             (false, false) => (String::new(), String::new()),
             (ma, mb) => (ends(ma).to_string(), ends(mb).to_string()),
         };
-        out.push_str(&format!("    {} {}-- {}{} : {}\n", names[ta], ea, eb, names[tb], label));
-        links += 1;
+        out.push_str(&format!("    {} {}-- {}{} : {}\n", model.tables[l.a].name, ea, eb, model.tables[l.b].name, l.label));
     }
-    (out, sheet.tables.len(), links)
+    (out, model.tables.len(), model.links.len())
 }
 
 #[cfg(test)]

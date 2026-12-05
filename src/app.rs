@@ -14,7 +14,8 @@ use crate::lines::{crow_foot, link_end, link_lines, link_path, LinkEnd};
 use crate::doc::{self, Doc, Session, Settings};
 use crate::export::write_xlsx;
 use crate::image::{self, CROW_FOOT, FONT, LINK_DOT, LINK_GAP, LINK_SPACING, LINK_WIDTH, PAD, ROW_H};
-use crate::mermaid::to_mermaid;
+use crate::diagram;
+use crate::mermaid::{to_mermaid, to_model, Model};
 use crate::names::{split_header, COLUMN_TYPES};
 use crate::sheet::{cell_name, col_name, Clip, Link, Pos, Rect, Sheet, COLS, ROWS, TABLE_COLORS};
 use crate::sql;
@@ -248,6 +249,69 @@ fn table_menu(ui: &mut egui::Ui, st: &TableMenu, m: &str) -> Option<TableAct> {
     act
 }
 
+/// Draws the diagram the way Mermaid's class diagrams look: lilac boxes with
+/// the table name on top and its columns below, and plain lines between them.
+fn draw_diagram(ui: &mut egui::Ui, model: &Model, width: f32) {
+    /// The smallest the drawing is shrunk to fit the pane; below this it
+    /// wraps onto more rows, and beyond that it scrolls.
+    const SMALLEST: f32 = 0.65;
+    let ink = Color32::from_rgb(0x33, 0x33, 0x33);
+    let (fill, stroke) = (Color32::from_rgb(0xEC, 0xEC, 0xFF), Color32::from_rgb(0x93, 0x70, 0xDB));
+    let (title_size, member_size, label_size) = (13.0, 12.0, 11.0);
+    let (title_family, plain) = (bold_family(), FontFamily::Proportional);
+    let measure = |s: &str, bold: bool| {
+        let f = if bold { FontId::new(title_size, title_family.clone()) } else { FontId::new(member_size, plain.clone()) };
+        ui.painter().layout_no_wrap(s.to_string(), f, ink).size().x
+    };
+    let layout = diagram::layout(model, &measure, width / SMALLEST);
+    let scale = (width / layout.width).clamp(SMALLEST, 1.0);
+    let size = Vec2::new(layout.width * scale, layout.height * scale);
+    let (area, _) = ui.allocate_exact_size(Vec2::new(size.x.max(width), size.y), Sense::hover());
+    let painter = ui.painter_at(area);
+    let at = area.min + Vec2::new((area.width() - size.x) / 2.0, 0.0);
+    let pt = |p: (f32, f32)| at + Vec2::new(p.0, p.1) * scale;
+    let font = |size: f32, family: &FontFamily| FontId::new(size * scale, family.clone());
+
+    // Lines first, so the boxes cover where they end.
+    let line = Stroke::new(1.3 * scale, ink);
+    for e in &layout.edges {
+        let pts: Vec<Pos2> = e.points.iter().map(|&p| pt(p)).collect();
+        painter.add(Shape::line(pts, line));
+        let galley = painter.layout_no_wrap(e.label.clone(), font(label_size, &plain), ink);
+        let rect = egui::Rect::from_center_size(pt(e.label_at), galley.size() + Vec2::new(8.0, 2.0) * scale);
+        painter.rect_filled(rect, 3.0 * scale, Color32::from_white_alpha(235));
+        painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+        for &(p, mark) in &e.ends {
+            painter.text(pt(p), Align2::CENTER_CENTER, mark, font(12.0, &plain), ink);
+        }
+    }
+    for (node, table) in layout.nodes.iter().zip(&model.tables) {
+        let rect = egui::Rect::from_min_size(pt((node.x, node.y)), Vec2::new(node.w, node.h) * scale);
+        painter.rect(rect, 0.0, fill, Stroke::new(1.3 * scale, stroke), StrokeKind::Inside);
+        let title_h = diagram::TITLE_H * scale;
+        painter.text(
+            Pos2::new(rect.center().x, rect.min.y + title_h / 2.0),
+            Align2::CENTER_CENTER,
+            &table.name,
+            font(title_size, &title_family),
+            ink,
+        );
+        if !table.members.is_empty() {
+            let divider = rect.min.y + title_h;
+            painter.hline(rect.x_range(), divider, Stroke::new(1.3 * scale, stroke));
+            for (k, m) in table.members.iter().enumerate() {
+                painter.text(
+                    Pos2::new(rect.min.x + diagram::PAD * scale, divider + (5.0 + (k as f32 + 0.5) * diagram::ROW_H) * scale),
+                    Align2::LEFT_CENTER,
+                    m,
+                    font(member_size, &plain),
+                    ink,
+                );
+            }
+        }
+    }
+}
+
 /// An action waiting on the "unsaved changes" question.
 #[derive(Clone, Debug, PartialEq)]
 enum Pending {
@@ -300,6 +364,8 @@ pub struct NapkinApp {
     autosave: bool,
     /// Whether the Mermaid preview pane is showing.
     preview: bool,
+    /// The preview shows the Mermaid text instead of the drawn diagram.
+    preview_text: bool,
     save_error: Option<String>,
     /// Connect mode: the cell a new line starts from.
     connect_from: Option<Pos>,
@@ -367,6 +433,7 @@ impl NapkinApp {
             last_change: 0.0,
             autosave: Settings::load().autosave,
             preview: Settings::load().preview,
+            preview_text: false,
             save_error: None,
             connect_from: None,
             last_press: None,
@@ -2474,12 +2541,20 @@ impl NapkinApp {
         }
     }
 
-    /// The pane on the right: the Mermaid text for the tables as sketched.
+    /// The pane on the right: the Mermaid diagram for the tables as
+    /// sketched, drawn, or as the text that is copied.
     fn preview_pane(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let (text, tables, _) = to_mermaid(&self.sheet);
         let (mut copy, mut close) = (false, false);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Mermaid").strong().color(pal.fg));
+            for (label, text_view) in [("Diagram", false), ("Text", true)] {
+                let on = self.preview_text == text_view;
+                let button = Button::new(RichText::new(label).color(if on { pal.on_accent } else { pal.fg }))
+                    .fill(if on { pal.accent } else { Color32::TRANSPARENT });
+                if ui.add(button).clicked() {
+                    self.preview_text = text_view;
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 close = ui
                     .add(Button::new("✕").frame(false))
@@ -2487,21 +2562,25 @@ impl NapkinApp {
                     .clicked();
                 copy = ui
                     .add_enabled(tables > 0, Button::new("Copy as Mermaid"))
-                    .on_hover_text("Copy this diagram to paste into GitHub, GitLab, Notion or docs")
+                    .on_hover_text("Copy the Mermaid text to paste into GitHub, GitLab, Notion or docs")
                     .clicked();
             });
         });
         ui.add_space(6.0);
+        let drawn = !self.preview_text;
         Frame::new()
-            .fill(pal.cell)
+            .fill(if drawn && tables > 0 { Color32::WHITE } else { pal.cell })
             .stroke(Stroke::new(1.0_f32, pal.line))
             .corner_radius(CornerRadius::same(8))
-            .inner_margin(Margin::same(10))
+            .inner_margin(Margin::same(if drawn && tables > 0 { 0 } else { 10 }))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
+                let width = ui.available_width();
                 ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     if tables == 0 {
                         ui.label(RichText::new("Make a table and its Mermaid diagram shows up here.").color(pal.muted));
+                    } else if drawn {
+                        draw_diagram(ui, &to_model(&self.sheet), width);
                     } else {
                         ui.add(
                             egui::Label::new(RichText::new(text).monospace().size(12.5).color(pal.fg))
@@ -2651,7 +2730,7 @@ impl eframe::App for NapkinApp {
                 .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 0, right: 14, top: 0, bottom: 0 }))
                 .show_separator_line(false)
                 .resizable(true)
-                .default_size(340.0)
+                .default_size(380.0)
                 .min_size(220.0)
                 .show(root, |ui| self.preview_pane(ui, &pal));
         }
