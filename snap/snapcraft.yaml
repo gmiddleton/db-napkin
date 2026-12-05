@@ -30,16 +30,20 @@ apps:
 
 parts:
   db-napkin:
-    plugin: rust
+    # Built like the .deb: Ubuntu's own Rust is too old, so install the
+    # current stable one with rustup, then build with cargo.
+    plugin: nil
     source: .
-    rust-channel: stable
-    # The Rust plugin installs that toolchain with rustup.
-    build-snaps: [rustup]
+    build-packages: [build-essential, ca-certificates, curl]
     override-pull: |
       craftctl default
       craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
     override-build: |
-      craftctl default
+      if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      fi
+      "$HOME/.cargo/bin/cargo" build --release --locked
+      install -Dm755 target/release/db-napkin "$CRAFT_PART_INSTALL/bin/db-napkin"
       id=io.github.gmiddleton.DBNapkin
       # snapd only keeps an icon given as a path inside the snap.
       install -Dm644 packaging/linux/$id.desktop "$CRAFT_PART_INSTALL/usr/share/applications/$id.desktop"
