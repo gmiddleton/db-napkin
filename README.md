@@ -58,6 +58,7 @@ Open [docs/examples/star-schema.napkin](docs/examples/star-schema.napkin) to try
   - With autosave off, DB Napkin asks before discarding unsaved changes.
 - **Export… → Image** saves a picture of the napkin as a `.png`, or as an `.svg` that stays sharp at any size: the tables, text and connections as you drew them, on white and without the grid. **Copy as image** puts the same picture on the clipboard, to paste into a document, chat or slide.
 - **Export… → Excel file** (`Ctrl`/`⌘` + `E`) writes an .xlsx with the bold text, table colours and column widths. Connections aren't exported.
+- **The Mermaid preview** on the right shows that same diagram text as you work, with a **Copy as Mermaid** button. It's on by default; hide it with its ✕ or **Export… → Mermaid preview** (`Ctrl`/`⌘` + `Shift` + `P`), and bring it back the same way. Drag its left edge to resize it. The choice is remembered.
 - **Export… → Copy as Mermaid diagram** (`Ctrl`/`⌘` + `Shift` + `M`) copies the tables and connections as a [Mermaid](https://mermaid.js.org/) diagram, to paste into GitHub, GitLab, Notion or any docs that render Mermaid. It's exactly what's on the napkin: each table's name and column names, and a line for each connection labelled with the column it joins on. Primary keys are marked `PK`, and a connection with a "many" side is written `"*" -- "1"`. The example above comes out as:
 
   ```mermaid
@@ -149,6 +150,7 @@ To turn the check off, set `"check_updates": false` in `settings.json` (in `~/.l
 | `Alt`/`⌥` + arrows | Move the selected table one cell |
 | `Alt`/`⌥` + drag | Move a table from anywhere inside it |
 | `Ctrl`/`⌘` + `Shift` + `M` | Copy the tables and connections as a Mermaid diagram |
+| `Ctrl`/`⌘` + `Shift` + `P` | Show or hide the Mermaid preview |
 | `Ctrl`/`⌘` + `Z`, `Shift`+`Z` or `Y` | Undo, redo |
 
 ## Build it yourself

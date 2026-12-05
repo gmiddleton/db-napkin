@@ -298,6 +298,8 @@ pub struct NapkinApp {
     seen_revision: u64,
     last_change: f64,
     autosave: bool,
+    /// Whether the Mermaid preview pane is showing.
+    preview: bool,
     save_error: Option<String>,
     /// Connect mode: the cell a new line starts from.
     connect_from: Option<Pos>,
@@ -364,6 +366,7 @@ impl NapkinApp {
             seen_revision: 0,
             last_change: 0.0,
             autosave: Settings::load().autosave,
+            preview: Settings::load().preview,
             save_error: None,
             connect_from: None,
             last_press: None,
@@ -1048,6 +1051,11 @@ impl NapkinApp {
         }
     }
 
+    fn set_preview(&mut self, on: bool) {
+        self.preview = on;
+        Settings { preview: on, ..Settings::load() }.save();
+    }
+
     fn set_autosave(&mut self, ctx: &egui::Context, on: bool) {
         self.autosave = on;
         Settings { autosave: on, ..Settings::load() }.save();
@@ -1326,6 +1334,7 @@ impl NapkinApp {
                 Key::K => self.toggle_key(ctx),
                 Key::T => self.make_table(ctx),
                 Key::M if m.shift => self.copy_mermaid(ctx),
+                Key::P if m.shift => self.set_preview(!self.preview),
                 Key::Home => self.go_to((0, 0), m.shift),
                 Key::End => self.go_to(self.last_used_cell(), m.shift),
                 _ => return false,
@@ -2365,6 +2374,8 @@ impl NapkinApp {
             // Export and Copy Mermaid share one menu to keep the toolbar on one line.
             let mut export_xlsx = false;
             let mut mermaid = false;
+            let mut toggle_preview = false;
+            let preview = self.preview;
             let (mut png, mut svg, mut copy_image, mut copy_sql) = (false, false, false, false);
             ui.scope(|ui| {
                 let w = &mut ui.visuals_mut().widgets;
@@ -2414,6 +2425,14 @@ impl NapkinApp {
                         ui.close();
                     }
                     if ui
+                        .add(Button::new("Mermaid preview").selected(preview).shortcut_text(format!("{m} Shift P")))
+                        .on_hover_text("Show or hide the Mermaid diagram text beside the grid, updated as you work")
+                        .clicked()
+                    {
+                        toggle_preview = true;
+                        ui.close();
+                    }
+                    if ui
                         .button("Copy as SQL")
                         .on_hover_text("The tables as CREATE TABLE statements, with primary and foreign keys. A column's type is what follows a colon in its header (email: text), else it is guessed from the example rows.")
                         .clicked()
@@ -2445,9 +2464,58 @@ impl NapkinApp {
                 self.copy_mermaid(ui.ctx());
                 acted = true;
             }
+            if toggle_preview {
+                self.set_preview(!self.preview);
+                acted = true;
+            }
         });
         if acted && self.edit.is_none() {
             focus_grid(ui.ctx());
+        }
+    }
+
+    /// The pane on the right: the Mermaid text for the tables as sketched.
+    fn preview_pane(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let (text, tables, _) = to_mermaid(&self.sheet);
+        let (mut copy, mut close) = (false, false);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Mermaid").strong().color(pal.fg));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                close = ui
+                    .add(Button::new("✕").frame(false))
+                    .on_hover_text(format!("Hide the preview ({} Shift P, or Export → Mermaid preview)", self.mod_key))
+                    .clicked();
+                copy = ui
+                    .add_enabled(tables > 0, Button::new("Copy as Mermaid"))
+                    .on_hover_text("Copy this diagram to paste into GitHub, GitLab, Notion or docs")
+                    .clicked();
+            });
+        });
+        ui.add_space(6.0);
+        Frame::new()
+            .fill(pal.cell)
+            .stroke(Stroke::new(1.0_f32, pal.line))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                    if tables == 0 {
+                        ui.label(RichText::new("Make a table and its Mermaid diagram shows up here.").color(pal.muted));
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace().size(12.5).color(pal.fg))
+                                .wrap_mode(egui::TextWrapMode::Extend)
+                                .selectable(true),
+                        );
+                    }
+                });
+            });
+        if copy {
+            self.copy_mermaid(ui.ctx());
+        }
+        if close {
+            self.set_preview(false);
         }
     }
 
@@ -2577,6 +2645,16 @@ impl eframe::App for NapkinApp {
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 6, bottom: 8 }))
             .show_separator_line(false)
             .show(root, |ui| self.status_bar(ui, &pal));
+
+        if self.preview {
+            egui::Panel::right("preview")
+                .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 0, right: 14, top: 0, bottom: 0 }))
+                .show_separator_line(false)
+                .resizable(true)
+                .default_size(340.0)
+                .min_size(220.0)
+                .show(root, |ui| self.preview_pane(ui, &pal));
+        }
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 14, right: 14, top: 0, bottom: 0 }))
