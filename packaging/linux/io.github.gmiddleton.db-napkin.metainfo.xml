@@ -73,7 +73,7 @@
   <releases>
     <release version="2.11.3" date="2026-12-05">
       <description>
-        <p>The demo and screenshots on the project page now show the current version, with primary keys, crow's feet and the Mermaid preview.</p>
+        <p>The project page has new short demos of the current version: sketching and connecting tables, primary keys and crow's feet, moving and extending tables, and the Mermaid preview.</p>
       </description>
     </release>
     <release version="2.11.2" date="2026-12-05">
