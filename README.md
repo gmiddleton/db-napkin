@@ -150,7 +150,7 @@ When DB Napkin starts, it asks GitHub whether there's a newer release. That's on
 - **macOS** (the app in Applications): downloads the new version and replaces the app.
 - **Windows, and anything else** (for example built from source): opens the release page, where you download the new version.
 
-A Flatpak or snap doesn't check: Flathub or the Snap Store keeps it up to date.
+A snap doesn't check: the Snap Store keeps it up to date.
 
 Then **Restart now** reopens what you were working on in the new version. If anything goes wrong, the bar says why and links to the download page.
 
@@ -200,13 +200,7 @@ Debian/Ubuntu package (add `--install` to install it straight away):
 ./scripts/build-deb.sh
 ```
 
-Flatpak, installed for you (needs `flatpak-builder`):
-
-```bash
-./scripts/build-flatpak.sh
-```
-
-Snap (needs `snapcraft`): run `snapcraft pack` in the repository. [docs/flathub-and-snap.md](docs/flathub-and-snap.md) covers publishing both.
+Snap (needs `snapcraft`): run `snapcraft pack` in the repository. [docs/snap-store.md](docs/snap-store.md) covers publishing it.
 
 macOS disk image (on a Mac, with the Xcode command line tools):
 

@@ -1,6 +1,6 @@
 # Snap of DB Napkin, for the Snap Store and Ubuntu's App Center.
 # CI builds it on every push and uploads each new version to the stable
-# channel (see docs/flathub-and-snap.md). Locally: snapcraft pack.
+# channel (see docs/snap-store.md). Locally: snapcraft pack.
 name: db-napkin
 base: core24
 adopt-info: db-napkin # version, title, summary and description: see the part

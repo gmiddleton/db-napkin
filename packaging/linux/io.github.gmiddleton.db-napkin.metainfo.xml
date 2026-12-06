@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- What software centres (GNOME Software, KDE Discover, Flathub, the Snap
-     Store) show about DB Napkin. Each release adds an entry to <releases>,
+<!-- What software centres (GNOME Software, KDE Discover, the Snap Store,
+     Ubuntu's App Center) show about DB Napkin. Each release adds an entry to <releases>,
      newest first; CI checks the first one matches Cargo.toml. -->
 <component type="desktop-application">
   <id>io.github.gmiddleton.db-napkin</id>
