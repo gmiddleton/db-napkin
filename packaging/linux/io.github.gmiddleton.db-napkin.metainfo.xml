@@ -71,6 +71,11 @@
   </supports>
 
   <releases>
+    <release version="2.11.4" date="2026-12-06">
+      <description>
+        <p>The project page now links to DB Napkin in the Snap Store.</p>
+      </description>
+    </release>
     <release version="2.11.3" date="2026-12-05">
       <description>
         <p>The project page has new short demos of the current version: sketching and connecting tables, primary keys and crow's feet, moving and extending tables, and the Mermaid preview.</p>

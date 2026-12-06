@@ -11,11 +11,12 @@ A quick, native scratchpad for sketching database designs: the digital version o
 
 | | |
 | --- | --- |
+| **Linux** (Snap: Ubuntu, Fedora, Mint, Manjaro and more, on Intel/AMD and ARM) | [Get it from the Snap Store](https://snapcraft.io/db-napkin), or `sudo snap install db-napkin`. It's also in Ubuntu's App Center |
 | **Debian / Ubuntu** | [db-napkin_amd64.deb](https://github.com/gmiddleton/db-napkin/releases/latest/download/db-napkin_amd64.deb), then `sudo apt install ./db-napkin_amd64.deb` |
 | **macOS** (Apple Silicon and Intel) | [DB-Napkin.dmg](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.dmg), then drag DB Napkin to Applications |
 | **Windows** (64-bit) | [DB-Napkin.exe](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.exe): just run it, there is nothing to install |
 
-The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
+The snap updates itself in the background. The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
 
 ### Debian / Ubuntu: install with apt
 
