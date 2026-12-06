@@ -1,6 +1,6 @@
 [package]
 name = "db-napkin"
-version = "2.11.3"
+version = "2.11.4"
 edition = "2021"
 # The oldest Rust the dependencies build with.
 rust-version = "1.95"

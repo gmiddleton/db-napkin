@@ -11,11 +11,12 @@ A quick, native scratchpad for sketching database designs: the digital version o
 
 | | |
 | --- | --- |
+| **Linux** (Snap: Ubuntu, Fedora, Mint, Manjaro and more, on Intel/AMD and ARM) | [Get it from the Snap Store](https://snapcraft.io/db-napkin), or `sudo snap install db-napkin`. It's also in Ubuntu's App Center |
 | **Debian / Ubuntu** | [db-napkin_amd64.deb](https://github.com/gmiddleton/db-napkin/releases/latest/download/db-napkin_amd64.deb), then `sudo apt install ./db-napkin_amd64.deb` |
 | **macOS** (Apple Silicon and Intel) | [DB-Napkin.dmg](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.dmg), then drag DB Napkin to Applications |
 | **Windows** (64-bit) | [DB-Napkin.exe](https://github.com/gmiddleton/db-napkin/releases/latest/download/DB-Napkin.exe): just run it, there is nothing to install |
 
-The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
+The snap updates itself in the background. The .deb runs on Debian 12+ and Ubuntu 22.04+. Installing it also removes the old Electron-based `napkin` package if you have it.
 
 ### Debian / Ubuntu: install with apt
 
@@ -149,7 +150,7 @@ When DB Napkin starts, it asks GitHub whether there's a newer release. That's on
 - **macOS** (the app in Applications): downloads the new version and replaces the app.
 - **Windows, and anything else** (for example built from source): opens the release page, where you download the new version.
 
-A Flatpak or snap doesn't check: Flathub or the Snap Store keeps it up to date.
+A snap doesn't check: the Snap Store keeps it up to date.
 
 Then **Restart now** reopens what you were working on in the new version. If anything goes wrong, the bar says why and links to the download page.
 
@@ -199,13 +200,7 @@ Debian/Ubuntu package (add `--install` to install it straight away):
 ./scripts/build-deb.sh
 ```
 
-Flatpak, installed for you (needs `flatpak-builder`):
-
-```bash
-./scripts/build-flatpak.sh
-```
-
-Snap (needs `snapcraft`): run `snapcraft pack` in the repository. [docs/flathub-and-snap.md](docs/flathub-and-snap.md) covers publishing both.
+Snap (needs `snapcraft`): run `snapcraft pack` in the repository. [docs/snap-store.md](docs/snap-store.md) covers publishing it.
 
 macOS disk image (on a Mac, with the Xcode command line tools):
 

@@ -7,7 +7,7 @@ name: Build
 # one with all three. To release, bump the version and push. Then the apt
 # repository on GitHub Pages is rebuilt with that release's .deb (see
 # docs/apt-repository.md), and the snaps go to the Snap Store's stable
-# channel (see docs/flathub-and-snap.md).
+# channel (see docs/snap-store.md).
 on:
   push:
     branches: [main]
@@ -182,7 +182,7 @@ jobs:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         run: |
           if [ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]; then
-            echo "::warning::The snap wasn't uploaded: the SNAPCRAFT_STORE_CREDENTIALS secret isn't set. See docs/flathub-and-snap.md."
+            echo "::warning::The snap wasn't uploaded: the SNAPCRAFT_STORE_CREDENTIALS secret isn't set. See docs/snap-store.md."
             exit 0
           fi
           sudo snap install snapcraft --classic

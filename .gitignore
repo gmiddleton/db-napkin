@@ -1,4 +1,2 @@
 target/
 dist/
-.flatpak-builder/
-packaging/flatpak/cargo-sources.json
