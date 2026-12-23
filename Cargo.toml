@@ -9,7 +9,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-eframe = "0.37"
+eframe = "0.38"
 rust_xlsxwriter = "0.104"
 rfd = "0.18"
 arboard = { version = "3", features = ["wayland-data-control"] }
