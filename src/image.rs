@@ -217,11 +217,15 @@ pub struct Picture {
 pub fn to_picture(svg: &Svg, scale: f32) -> Result<Picture, String> {
     use resvg::{tiny_skia, usvg};
 
-    let mut options = usvg::Options { font_family: "IBM Plex Sans".to_string(), ..Default::default() };
-    let fonts = options.fontdb_mut();
-    fonts.load_font_data(FONT_REGULAR.to_vec());
-    fonts.load_font_data(FONT_BOLD.to_vec());
-    let tree = usvg::Tree::from_str(&svg.text, &options).map_err(|e| e.to_string())?;
+    let options = usvg::Options { font_family: "IBM Plex Sans".to_string(), ..Default::default() };
+    let fonts = usvg::FontdbResolver::new(|| {
+        let mut fonts = usvg::fontdb::Database::new();
+        fonts.load_font_data(FONT_REGULAR.to_vec());
+        fonts.load_font_data(FONT_BOLD.to_vec());
+        fonts
+    });
+    let resolvers = usvg::Resolvers { font: &fonts, ..Default::default() };
+    let tree = usvg::Tree::from_str(&svg.text, &options, &resolvers).map_err(|e| e.to_string())?;
 
     const MAX_SIDE: f32 = 12_000.0;
     let scale = scale.min(MAX_SIDE / svg.width.max(svg.height)).max(0.1);
