@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 eframe = "0.38"
-rust_xlsxwriter = "0.106"
+rust_xlsxwriter = "0.107"
 rfd = "0.18"
 arboard = { version = "3", features = ["wayland-data-control"] }
 dirs = "7"
